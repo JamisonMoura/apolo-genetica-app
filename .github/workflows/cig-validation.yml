@@ -75,3 +75,35 @@ jobs:
           node-version: '22'
       - name: Audit runtime dependencies (no changes)
         run: npm audit --omit=dev --audit-level=high
+  dependency-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate isolated candidate using versions recommended by npm audit
+        run: |
+          npm install --package-lock-only --ignore-scripts --save-exact next@16.5.1 zod@4.6.7
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact eslint-config-next@16.5.1
+          npm audit fix --package-lock-only --ignore-scripts --omit=dev
+      - name: Check candidate lockfile and runtime audit
+        if: always()
+        run: |
+          git diff --stat -- package.json package-lock.json
+          npm audit --omit=dev --audit-level=high
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+      - name: Save candidate manifests for review (no push or deploy)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apolo-dependency-candidate
+          path: |
+            package.json
+            package-lock.json
+          retention-days: 7
