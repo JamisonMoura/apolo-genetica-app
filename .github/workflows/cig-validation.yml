@@ -78,6 +78,9 @@ jobs:
   dependency-candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,25 +88,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Generate isolated candidate using versions recommended by npm audit
+      - name: Retrieve exact previously tested candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: apolo-dependency-candidate
+          run-id: '48645093502'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/apolo-candidate
+      - name: Verify manifests and export reproducible patch for branch-only review
         run: |
-          npm install --package-lock-only --ignore-scripts --save-exact next@16.5.1 zod@4.6.7
-          npm install --package-lock-only --ignore-scripts --save-dev --save-exact eslint-config-next@16.5.1
-          npm audit fix --package-lock-only --ignore-scripts --omit=dev
-      - name: Check candidate lockfile and runtime audit
-        if: always()
-        run: |
-          git diff --stat -- package.json package-lock.json
-          npm audit --omit=dev --audit-level=high
+          cd "$RUNNER_TEMP/apolo-candidate"
+          printf '%s\n' '7917e6b6e1e8ff5250eb3fc5ec7e5adb8f51f07ee0db140f22b69111878d0b33  package.json' 'c7a17e3cf66ba7141785fa250f74b101f084a3fc219de8b53219e8d7f9cedf4d  package-lock.json' | sha256sum -c -
+          cp package.json package-lock.json "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE"
+          git diff --no-color --no-ext-diff -- package.json package-lock.json | sed 's/^/APOLOPATCH /'
+      - name: Audit exact candidate runtime
+        run: npm audit --omit=dev --audit-level=high
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm test
-      - name: Save candidate manifests for review (no push or deploy)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apolo-dependency-candidate
-          path: |
-            package.json
-            package-lock.json
-          retention-days: 7
+      - name: Install pinned browser runner outside project
+        run: |
+          npm install --prefix "$RUNNER_TEMP/apolo-browser" --no-save --package-lock=false --ignore-scripts playwright@1.51.1
+          node "$RUNNER_TEMP/apolo-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Desktop and mobile synthetic browser tests with updated dependencies
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/apolo-browser/node_modules/playwright/index.mjs" node tests/dna-browser.mjs
