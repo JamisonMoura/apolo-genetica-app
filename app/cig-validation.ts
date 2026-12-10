@@ -15,5 +15,5 @@ export function validate(p:any, existing:any[]=[]):string|null{
 }
 export function compareLocus(c:unknown,f:unknown,m?:unknown){if(!pairValid(c)||!pairValid(f)||(m!==undefined&&!pairValid(m)))return "inconclusive" as const;const ch=c as string[],fa=f as string[],mo=m as string[]|undefined;return (mo?((mo.includes(ch[0])&&fa.includes(ch[1]))||(mo.includes(ch[1])&&fa.includes(ch[0]))):ch.some(a=>fa.includes(a)))?"compatible" as const:"incompatible" as const}
 
-export function profileStatus(p:any){if(validate(p))return "pending";return markers.some(m=>p.review[m].status==="inconclusive")?"inconclusive":"confirmed"}
-export function reviewedAlleles(p:any){const status=profileStatus(p);return Object.fromEntries(markers.map(m=>[m,status!=="pending"&&p.review[m].status==="confirmed"?p.alleles[m]:["",""]]))}
+export function profileStatus(p:any, existing:any[]=[]){if(validate(p,existing))return "pending";return markers.some(m=>p.review[m].status==="inconclusive")?"inconclusive":"confirmed"}
+export function reviewedAlleles(p:any, existing:any[]=[]){const status=profileStatus(p,existing);return Object.fromEntries(markers.map(m=>[m,status!=="pending"&&p.review[m].status==="confirmed"?p.alleles[m]:["",""]]))}
