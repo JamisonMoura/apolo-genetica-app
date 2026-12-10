@@ -1,0 +1,16 @@
+export const markers=["Oa2","Oa7","Oa26","Oa35","UN5","UN7","UN10","UN13","UN14","UN15","UN19","UN21","UN30","UN34","UN38"];
+export function suffix(v:unknown){return typeof v==="string" ? v.trim().match(/(?:^|[^0-9])([0-9]{6})$|([0-9]{6})$/)?.slice(1).find(Boolean)||"":""}
+export function pairValid(v:unknown){return Array.isArray(v)&&v.length===2&&v.every(a=>typeof a==="string"&&/^\d{1,3}$/.test(a)&&Number(a)>0)}
+export function validate(p:any, existing:any[]=[]):string|null{
+ if(!p||typeof p.cig!=="string"||!p.cig.trim()||typeof p.name!=="string"||!p.name.trim()||!suffix(p.ring))return "CIG, nome e anilha com seis dígitos finais são obrigatórios.";
+ if(p.sourceRing!==undefined&&(!suffix(p.sourceRing)||suffix(p.sourceRing)!==suffix(p.ring)))return "Anilha do certificado divergente ou ausente.";
+ if(!p.alleles||!p.review||Object.keys(p.alleles).length!==15||Object.keys(p.review).length!==15)return "Confira os 15 marcadores.";
+ for(const m of markers){const a=p.alleles[m],v=p.review[m];if(!Array.isArray(a)||a.length!==2||!a.every((x:unknown)=>typeof x==="string"&&(x===""||(/^\d{1,3}$/.test(x)&&Number(x)>0))))return "Alelos inválidos: "+m;
+ if(!v||v.snapshot!==JSON.stringify(a)||!["confirmed","inconclusive"].includes(v.status))return "Conferência pendente: "+m;
+ if(v.status==="confirmed"&&!pairValid(a))return "Par incompleto: "+m;
+ if(v.status==="inconclusive"&&(typeof v.reason!=="string"||!v.reason.trim()))return "Justifique o resultado inconclusivo: "+m;
+ }
+ for(const q of existing){if(!q||typeof q.cig!=="string")continue;const same=q.cig.trim().toLowerCase()===p.cig.trim().toLowerCase();if(same&&(q.cig!==p.cig||suffix(q.ring)!==suffix(p.ring)))return "CIG já associado a outra identificação.";if(!same&&suffix(q.ring)===suffix(p.ring))return "Colisão de anilha: "+q.cig;}
+ return null;
+}
+export function compareLocus(c:unknown,f:unknown,m?:unknown){if(!pairValid(c)||!pairValid(f)||(m!==undefined&&!pairValid(m)))return "inconclusive" as const;const ch=c as string[],fa=f as string[],mo=m as string[]|undefined;return (mo?((mo.includes(ch[0])&&fa.includes(ch[1]))||(mo.includes(ch[1])&&fa.includes(ch[0]))):ch.some(a=>fa.includes(a)))?"compatible" as const:"incompatible" as const}
