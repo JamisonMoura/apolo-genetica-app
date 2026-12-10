@@ -17,7 +17,7 @@ function parse(text:string){
  const ring=get(/ID\s*\(?anilha\)?\s*[:\-]?\s*([A-Z0-9 .,\/\-]{3,70}?)(?=Nome|Data|Informações|Sporophila)/i);
  const sample=get(/(?:N[ºo°]?\s*da\s*Amostra|Amostra)\s*[:\-]?\s*([A-Z0-9\-]+)/i);
  let name=get(/Nome\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9 .\-]{2,60}?)(?=Data de Nasc|Informações|N[ºo°]?\s*da\s*Amostra)/i);if(/^não informado$/i.test(name))name="";
- return{profile:{cig:ring||sample||name,name,ring,sample,alleles},filled}
+ alleles.UN38=["",""];filled=markers.filter(m=>alleles[m].some(Boolean)).length;return{profile:{cig:ring||sample||name,name,ring,sample,alleles},filled}
 }
 export async function POST(req:Request){
  if(!(req.headers.get("authorization")||"").startsWith("Bearer "))return Response.json({error:"Não autorizado."},{status:401});
