@@ -1,0 +1,11 @@
+import test from "node:test";import assert from "node:assert/strict";import {markers,suffix,validate,compareLocus} from "../app/cig-validation.ts";
+const profile=()=>({cig:"A",name:"Ave",ring:"SP AAA 000123",alleles:Object.fromEntries(markers.map(m=>[m,["120","122"]])),review:Object.fromEntries(markers.map(m=>[m,{status:"confirmed",snapshot:'["120","122"]'}]))});
+test("seis dígitos",()=>{assert.equal(suffix("SP AAA 000123"),"000123");assert.equal(suffix("123"),"")});
+test("15 conferidos",()=>assert.equal(validate(profile()),null));
+test("UN38 pendente",()=>{const p=profile();delete p.review.UN38;assert.ok(validate(p))});
+test("edição invalida conferência",()=>{const p=profile();p.alleles.UN38=["120","124"];assert.ok(validate(p))});
+test("colisão",()=>assert.ok(validate(profile(),[{cig:"B",ring:"RJ BBB 000123"}])));
+test("certificado divergente",()=>assert.ok(validate({...profile(),sourceRing:"000124"})));
+test("inconclusivo explícito",()=>{const p=profile();p.alleles.UN38=["120",""];p.review.UN38={status:"inconclusive",snapshot:'["120",""]',reason:"Laudo sem segundo alelo"};assert.equal(validate(p),null);delete p.review.UN38.reason;assert.ok(validate(p))});
+test("comparação parcial",()=>assert.equal(compareLocus(["120",""],["120","122"]),"inconclusive"));
+test("trio",()=>{assert.equal(compareLocus(["120","122"],["122","124"],["120","126"]),"compatible");assert.equal(compareLocus(["120","122"],["124","126"],["120","126"]),"incompatible")});
