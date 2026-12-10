@@ -66,6 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash tests/dna-concurrency.sh
+      - run: bash tests/dna-audit.sh
   dependencies:
     runs-on: ubuntu-latest
     steps:
