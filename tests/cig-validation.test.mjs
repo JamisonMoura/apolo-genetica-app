@@ -13,3 +13,5 @@ test("trio",()=>{assert.equal(compareLocus(["120","122"],["122","124"],["120","1
 test("legado não conferido fica pendente",()=>{const p=profile();delete p.review;assert.equal(profileStatus(p),"pending");assert.deepEqual(reviewedAlleles(p).UN38,["",""])});
 test("perfil conferido libera alelos",()=>{const p=profile();assert.equal(profileStatus(p),"confirmed");assert.deepEqual(reviewedAlleles(p).UN38,["120","122"])});
 test("inconclusivo não entra na comparação",()=>{const p=profile();p.review.UN38={status:"inconclusive",snapshot:'["120","122"]',reason:"Laudo inconclusivo"};assert.equal(profileStatus(p),"inconclusive");assert.deepEqual(reviewedAlleles(p).UN38,["",""]);assert.deepEqual(reviewedAlleles(p).Oa2,["120","122"])});
+
+test("colisão histórica bloqueia ambos os perfis",()=>{const p=profile();const other={...profile(),cig:"B"};assert.equal(profileStatus(p,[p,other]),"pending");assert.deepEqual(reviewedAlleles(p,[p,other]).UN38,["",""]);assert.equal(profileStatus(other,[p,other]),"pending")});
