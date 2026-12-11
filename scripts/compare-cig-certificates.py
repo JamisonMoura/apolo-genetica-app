@@ -40,7 +40,12 @@ def parse_page(text):
     if any(v != "-" and int(v) <= 0 for p in pairs for v in p):
         return None
     ring = rings[0].strip()
-    return {"ring": ring, "suffix": suffix(ring),
+    # The printed barcode caption concatenates the allele tokens without separators.
+    # This is only an internal consistency check, not barcode decoding or visual review.
+    codes = set(re.findall(r"\*([0-9-]{20,})\*", text))
+    expected_code = "".join(a + b for a, b in pairs)
+    code_status = "not_found" if not codes else "match" if codes == {expected_code} else "mismatch"
+    return {"ring": ring, "suffix": suffix(ring), "printed_code_status": code_status,
             "alleles": {m: ["" if v == "-" else v for v in p] for m,p in zip(MARKERS,pairs)}}
 
 def extract(paths):
@@ -81,8 +86,11 @@ def compare(records, profiles):
     for c in records:
         s = c.get("suffix")
         result = {"file":c["file"], "page":c["page"],"sha256":c["sha256"],"ring":c.get("ring"),"suffix":s}
+        result["printed_code_status"] = c.get("printed_code_status", "not_found")
         if c["extraction_status"] != "parsed":
             result["status"] = "manual_read_required"
+        elif c.get("printed_code_status") == "mismatch":
+            result["status"] = "printed_code_mismatch_manual_review_required"
         elif not s:
             result["status"] = "manual_ring_resolution_required"
         elif len(certs[s]) != 1 or len(db[s]) > 1:
@@ -110,6 +118,10 @@ def self_test():
     row = "Loco: "+" ".join(MARKERS)+" Alelos: "+" ".join(["10/20"]*14+["65/-"])+" As informações ID (anilha) SP AAA 000123 Nome Não informado"
     p = parse_page(row)
     assert p["suffix"]=="000123" and p["alleles"]["UN38"]==["65",""]
+    expected_code = "1020"*14+"65-"
+    assert p["printed_code_status"] == "not_found"
+    assert parse_page(row+" *"+expected_code+"*")["printed_code_status"] == "match"
+    assert parse_page(row+" *"+expected_code+"* *"+"1020"*14+"66-*")["printed_code_status"] == "mismatch"
     assert parse_page(row+row) is None
     assert parse_page(row.replace("UN38","UN39")) is None
     assert parse_page(row.replace("65/-","65/0")) is None
@@ -118,6 +130,7 @@ def self_test():
     c = dict(p,file="synthetic.pdf",page=1,sha256="synthetic",extraction_status="parsed")
     profile = {"ring":"SP AAA 000123","cig":"synthetic","alleles":dict(p["alleles"])}
     assert compare([c],[profile])["counts"]=={"15_pairs_match_text":1}
+    assert compare([dict(c,printed_code_status="mismatch")],[profile])["counts"]=={"printed_code_mismatch_manual_review_required":1}
     profile["alleles"]["UN38"]=["65","130"]
     assert compare([c],[profile])["counts"]=={"allele_difference":1}
     assert compare([c,c],[profile])["counts"]=={"collision_or_multiple_certificates":2}
@@ -140,15 +153,19 @@ def main():
     files, records = extract(a.pdfs)
     out = {"files":files,"certificate_pages":len(records),"parsed_pages":sum(r["extraction_status"]=="parsed" for r in records),
            "strict_suffix_pages":sum(bool(r.get("suffix")) for r in records),"records":records,
+           "printed_code_counts":dict(collections.Counter(r.get("printed_code_status", "unparsed") for r in records)),
            "manual_certificate_review_performed":False,"database_comparison_performed":False}
     if a.profiles:
-        snapshot = json.loads(a.profiles.read_text(encoding="utf-8"))
+        snapshot_bytes = a.profiles.read_bytes()
+        snapshot = json.loads(snapshot_bytes.decode("utf-8"))
         if not isinstance(snapshot,list) or any(not isinstance(p,dict) for p in snapshot):
             ap.error("snapshot must be an array of objects")
         profiles = [p.get("data",p) for p in snapshot]
         if any(not isinstance(p,dict) for p in profiles):
             ap.error("each data field must be an object")
-        out.update(comparison=compare(records,profiles), database_comparison_performed=True)
+        out.update(comparison=compare(records,profiles), database_comparison_performed=True,
+                   comparison_source="provided_offline_snapshot_not_verified_live_database",
+                   snapshot_sha256=hashlib.sha256(snapshot_bytes).hexdigest(), snapshot_profile_count=len(profiles))
     json.dump(out,sys.stdout,ensure_ascii=False,indent=2)
     print()
 
