@@ -28,5 +28,21 @@ test("DNA API rejects incomplete reviews, late-page collisions, upstream failure
  const denied=await fetch(app.url+"/api/cig-import",{method:"POST"});assert.equal(denied.status,401);
  const fd=new FormData();fd.set("file",new Blob(["%PDF-1.4\n%%EOF"],{type:"application/pdf"}),"synthetic.pdf");
  assert.equal((await fetch(app.url+"/api/cig-import",{method:"POST",headers:{Authorization:"Bearer synthetic"},body:fd})).status,422);
+
+ const uploadText=async(text)=>{
+  const body=new FormData();
+  const literal=text.replace(/[\\()]/g,c=>"\\"+c);
+  body.set("file",new Blob(["%PDF-1.4\nBT ("+literal+") Tj ET\n%%EOF"],{type:"application/pdf"}),"synthetic.pdf");
+  return fetch(app.url+"/api/cig-import",{method:"POST",headers:{Authorization:"Bearer synthetic"},body});
+ };
+ const header="Loco: "+markers.join(" ")+" Alelos: ";
+ const values=markers.map((m,i)=>i===14?"130 / 420":i===5?"25 / -":(i+20)+" / "+(i+40)).join(" ");
+ const certificate=header+values+" Solicitante Teste ID (anilha) AAA SP 3.0 999123 Nome Ave sintetica Data de Nasc. 01/01/2020";
+ const imported=await uploadText(certificate);assert.equal(imported.status,200);
+ const parsed=await imported.json();assert.equal(parsed.profile.ring,"AAA SP 3.0 999123");assert.deepEqual(parsed.profile.alleles.UN38,["130","420"]);assert.deepEqual(parsed.profile.alleles.UN7,["25",""]);assert.deepEqual(parsed.profile.alleles.Oa2,["20","40"]);
+ assert.equal((await uploadText(certificate+" "+certificate)).status,422);
+ assert.equal((await uploadText(certificate.replace("130 / 420",""))).status,422);
+ assert.equal((await uploadText(certificate.replace("Oa2 Oa7","Oa7 Oa2"))).status,422);
+ assert.equal(posts,2);
  }finally{if(app)await app.stop();await new Promise(resolve=>mock.close(resolve))}
 });
