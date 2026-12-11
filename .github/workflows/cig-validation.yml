@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --experimental-strip-types --test tests/cig-validation.test.mjs
+      - run: python3 scripts/compare-cig-certificates.py --self-test
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
