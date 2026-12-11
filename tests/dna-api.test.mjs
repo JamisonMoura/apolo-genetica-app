@@ -40,6 +40,10 @@ test("DNA API rejects incomplete reviews, late-page collisions, upstream failure
  const certificate=header+values+" Solicitante Teste ID (anilha) AAA SP 3.0 999123 Nome Ave sintetica Data de Nasc. 01/01/2020";
  const imported=await uploadText(certificate);assert.equal(imported.status,200);
  const parsed=await imported.json();assert.equal(parsed.profile.ring,"AAA SP 3.0 999123");assert.deepEqual(parsed.profile.alleles.UN38,["130","420"]);assert.deepEqual(parsed.profile.alleles.UN7,["25",""]);assert.deepEqual(parsed.profile.alleles.Oa2,["20","40"]);
+ const printedCode=values.replace(/[\s/]/g,"");
+ assert.equal((await uploadText(certificate+" *"+printedCode+"*")).status,200);
+ assert.equal((await uploadText(certificate+" *"+printedCode.replace(/420$/,"421")+"*")).status,422);
+ assert.equal((await uploadText(certificate+" *"+printedCode+"* *"+printedCode.replace(/420$/,"421")+"*")).status,422);
  assert.equal((await uploadText(certificate+" "+certificate)).status,422);
  assert.equal((await uploadText(certificate.replace("130 / 420",""))).status,422);
  assert.equal((await uploadText(certificate.replace("Oa2 Oa7","Oa7 Oa2"))).status,422);
