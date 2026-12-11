@@ -28,4 +28,20 @@ one_winner "insert into public.dna_profiles(cig,data) values ('C','{\"cig\":\"C\
 [[ "$("${PSQL[@]}" -Atc "select count(*) from public.dna_profiles where cig='C'")" == 1 ]]
 # Repeated same identity is allowed; invalid or conflicting identity is not.
 "${PSQL[@]}" -c "update public.dna_profiles set data=data || '{\"notes\":\"same identity\"}' where cig='C';"
+
+# Normalized CIG collisions also need exactly one winner, even with distinct rings.
+one_winner "insert into public.dna_profiles(cig,data) values ('Case-D','{\"cig\":\"Case-D\",\"ring\":\"000126\"}')" "insert into public.dna_profiles(cig,data) values ('case-d','{\"cig\":\"case-d\",\"ring\":\"000127\"}')"
+[[ "$("${PSQL[@]}" -Atc "select count(*) from public.dna_profiles where lower(cig)='case-d'")" == 1 ]]
+# JSON numbers can lose leading zeros. Reject numeric CIGs and rings at the DB boundary.
+reject_identity() {
+ if "${PSQL[@]}" -c "$1" > /tmp/apolo-invalid.log 2>&1; then
+   echo "Expected invalid identity to be rejected"; exit 1
+ fi
+ grep -F 'Identificação molecular inválida' /tmp/apolo-invalid.log
+}
+reject_identity "insert into public.dna_profiles(cig,data) values ('NUMR','{\"cig\":\"NUMR\",\"ring\":123456}')"
+reject_identity "insert into public.dna_profiles(cig,data) values ('123456','{\"cig\":123456,\"ring\":\"123457\"}')"
+"${PSQL[@]}" -c "insert into public.dna_profiles(cig,data) values ('TEXT','{\"cig\":\"TEXT\",\"ring\":\"123458\"}')"
+reject_identity "update public.dna_profiles set data=data || '{\"ring\":123458}' where cig='TEXT'"
+[[ "$("${PSQL[@]}" -Atc "select jsonb_typeof(data->'ring') from public.dna_profiles where cig='TEXT'")" == string ]]
 echo "Concurrent insert and upsert invariants passed in disposable PostgreSQL."
