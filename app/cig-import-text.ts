@@ -11,6 +11,10 @@ export function parseCertificateText(text:string){
  const pairs=[...row.matchAll(/(\d{1,3}|-)\s*\/\s*(\d{1,3}|-)/g)];
  if(pairs.length!==markers.length||row.replace(/(\d{1,3}|-)\s*\/\s*(\d{1,3}|-)/g,"").trim()||pairs.some(p=>p.slice(1).some(v=>v!=="-"&&Number(v)<=0)))return null;
  const alleles=Object.fromEntries(markers.map((m,i)=>[m,pairs[i].slice(1).map(v=>v==="-"?"":v)]));
+ // Cross-check the printed allele sequence when present; this is not barcode decoding.
+ const codes=new Set([...normalized.matchAll(/\*([0-9-]{20,})\*/g)].map(m=>m[1]));
+ const expectedCode=pairs.map(p=>p[1]+p[2]).join("");
+ if(codes.size>0&&(codes.size!==1||!codes.has(expectedCode)))return null;
  const rings=[...normalized.matchAll(/\bID\s*\(?anilha\)?\s*[:\-]?\s*(.*?)\s+(?=Nome\b|Data de Nasc\b|Informações\b)/gi)];
  if(rings.length!==1||!rings[0][1].trim())return null;
  const ring=rings[0][1].trim();
