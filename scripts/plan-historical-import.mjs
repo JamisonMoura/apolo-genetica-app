@@ -28,6 +28,8 @@ export function plan(records, snapshot) {
     const s=sample(r.sample),d=digits(r.ring),st=strict(r.ring),full=ring(r.ring);
     const matches=liveSamples.get(s)||[];
     const reasons=[];
+    // Historical warnings are unresolved evidence, never permission to link an identity.
+    if(r.warning!=null&&(typeof r.warning!=="string"||r.warning.trim()))reasons.push("historical_warning_requires_review");
     if((historicalSamples.get(s)||[]).length>1)reasons.push("duplicate_sample");
     if((historicalDigits.get(d)||[]).length>1||(historicalRings.get(full)||[]).length>1)reasons.push("historical_ring_collision");
     if(!st)reasons.push("no_literal_six_digit_suffix");
@@ -44,7 +46,7 @@ export function plan(records, snapshot) {
       if(!matches[0].data.review)reasons.push("live_review_missing");
     }
     const status=matches.length===1?"existing_review_only":matches.length>1||reasons.length?"quarantine":"candidate_for_document_review";
-    return {id:r.id,sample:r.sample,ring:r.ring,sourceFile:r.file??null,sourcePage:r.page??null,status,reasons,incomplete,differences,liveCig:matches.length===1?matches[0].cig:null,writeAuthorized:false};
+    return {id:r.id,sample:r.sample,ring:r.ring,sourceFile:r.file??null,sourcePage:r.page??null,historicalWarning:typeof r.warning==="string"?r.warning:null,status,reasons,incomplete,differences,liveCig:matches.length===1?matches[0].cig:null,writeAuthorized:false};
   });
   const counts={};
   for(const r of rows)counts[r.status]=(counts[r.status]||0)+1;
