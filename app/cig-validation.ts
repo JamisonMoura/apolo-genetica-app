@@ -3,6 +3,12 @@ export function suffix(v:unknown){return typeof v==="string" ? v.trim().match(/(
 // Conservative identity comparison: formatting beyond case and outer spaces is not assumed equivalent.
 const identityText=(v:unknown)=>typeof v==="string"?v.trim().toUpperCase():"";
 const isBareSuffix=(v:unknown)=>/^\d{6}$/.test(identityText(v));
+// A suffix is a search hint, not proof that the certificate belongs to this bird.
+export function sameFullRing(a:unknown,b:unknown):boolean {
+ const left=identityText(a),right=identityText(b);
+ return Boolean(suffix(left)&&suffix(right)&&!isBareSuffix(left)&&!isBareSuffix(right)&&left===right);
+}
+
 export function pairValid(v:unknown){return Array.isArray(v)&&v.length===2&&v.every(a=>typeof a==="string"&&/^\d{1,3}$/.test(a)&&Number(a)>0)}
 export function validate(p:any, existing:any[]=[]):string|null{
  if(!p||typeof p.cig!=="string"||!p.cig.trim()||typeof p.name!=="string"||!p.name.trim()||!suffix(p.ring))return "CIG, nome e anilha com seis dígitos finais são obrigatórios.";
