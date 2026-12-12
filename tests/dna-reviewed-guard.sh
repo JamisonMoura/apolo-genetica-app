@@ -75,3 +75,52 @@ do $$begin
 end$$;
 SQL
 echo 'Reviewed correction guard passed in disposable PostgreSQL fixture.'
+
+# Model the observed permissive production grants in a disposable fixture only.
+"${PSQL[@]}" -d apolo_guard_test <<'SQL'
+grant select,insert,update,delete,truncate,trigger,references on public.dna_profiles to anon,authenticated,service_role;
+alter table public.dna_profiles enable row level security;
+alter role service_role bypassrls;
+create policy dna_profiles_select_authenticated on public.dna_profiles for select to authenticated using(true);
+create policy dna_profiles_insert_authenticated on public.dna_profiles for insert to authenticated with check(true);
+create policy dna_profiles_update_authenticated on public.dna_profiles for update to authenticated using(true) with check(true);
+create policy dna_profiles_delete_authenticated on public.dna_profiles for delete to authenticated using(true);
+SQL
+"${PSQL[@]}" -d apolo_guard_test -f docs/homologacao/dna-direct-write-lockdown.REVIEW.sql
+"${PSQL[@]}" -d apolo_guard_test <<'SQL'
+do $$
+declare role_name text;
+begin
+ foreach role_name in array array['anon','authenticated','service_role'] loop
+  execute format('set local role %I',role_name);
+  begin
+   insert into public.dna_profiles(cig,data) values('BYPASS','{}');
+   raise exception 'direct insert accepted for %',role_name;
+  exception when insufficient_privilege then null; end;
+  begin
+   update public.dna_profiles set data='{}' where cig='TEST';
+   raise exception 'direct update accepted for %',role_name;
+  exception when insufficient_privilege then null; end;
+  begin
+   delete from public.dna_profiles where cig='TEST';
+   raise exception 'direct delete accepted for %',role_name;
+  exception when insufficient_privilege then null; end;
+  begin
+   truncate public.dna_profiles;
+   raise exception 'direct truncate accepted for %',role_name;
+  exception when insufficient_privilege then null; end;
+  execute 'reset role';
+ end loop;
+end $$;
+set role authenticated;
+do $$begin
+ if (select count(*) from public.dna_profiles where cig='TEST')<>1 then raise exception 'read access lost'; end if;
+end$$;
+reset role;
+do $$begin
+ if (select count(*) from public.dna_profiles)<>1
+ or (select data->'alleles'->'UN38' from public.dna_profiles where cig='TEST') is distinct from '["120","124"]'::jsonb
+ or (select count(*) from public.audit_log)<>1 then raise exception 'lockdown changed historical records'; end if;
+end$$;
+SQL
+echo 'Direct write lockdown passed in disposable PostgreSQL fixture.'
