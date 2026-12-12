@@ -43,8 +43,11 @@ export async function appFetch(input: string, init?: RequestInit): Promise<Respo
       if (key === "dna-profiles") return json({ profiles: rows });
       return json(rows);
     }
-    if (method === "DELETE" && (key === "birds" || key === "dna-profiles")) {
-      const field = key === "birds" ? "name" : "cig";
+    if (method === "DELETE" && key === "dna-profiles") {
+      return json({ error: "Exclusão definitiva bloqueada; utilize revisão documental autorizada." }, 405);
+    }
+    if (method === "DELETE" && key === "birds") {
+      const field = "name";
       const value = url.searchParams.get(field);
       if (!value) return json({ error: "Identificador obrigatório." }, 400);
       write(key, rows.filter(row => row[field] !== value));
@@ -59,7 +62,10 @@ export async function appFetch(input: string, init?: RequestInit): Promise<Respo
       if (error) return json({ error }, 400);
       const conflict = validate(body, rows);
       if (conflict) return json({ error: conflict }, 409);
-      write(key, [...rows.filter(row => row.cig !== body.cig), body]);
+      if (rows.some(row => typeof row.cig === "string" && typeof body.cig === "string" && row.cig.trim().toLowerCase() === body.cig.trim().toLowerCase())) {
+        return json({ error: "CIG existente: correção documental auditada obrigatória." }, 409);
+      }
+      write(key, [...rows, body]);
       return json({ ok: true });
     }
     if ((key === "birds" && method === "PUT") || (key === "deleted-birds" && method === "POST")) {
