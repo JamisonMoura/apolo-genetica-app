@@ -15,3 +15,7 @@ test("perfil conferido libera alelos",()=>{const p=profile();assert.equal(profil
 test("inconclusivo não entra na comparação",()=>{const p=profile();p.review.UN38={status:"inconclusive",snapshot:'["120","122"]',reason:"Laudo inconclusivo"};assert.equal(profileStatus(p),"inconclusive");assert.deepEqual(reviewedAlleles(p).UN38,["",""]);assert.deepEqual(reviewedAlleles(p).Oa2,["120","122"])});
 
 test("colisão histórica bloqueia ambos os perfis",()=>{const p=profile();const other={...profile(),cig:"B"};assert.equal(profileStatus(p,[p,other]),"pending");assert.deepEqual(reviewedAlleles(p,[p,other]).UN38,["",""]);assert.equal(profileStatus(other,[p,other]),"pending")});
+
+test("mesmo CIG não autoriza trocar anilha completa com sufixo idêntico",()=>{const p=profile();assert.ok(validate(p,[{...p,ring:"RJ BBB 000123"}]));assert.ok(validate({...p,sourceRing:"RJ BBB 000123"}));assert.equal(validate({...p,sourceRing:"000123"}),null)});
+test("mesmo CIG não autoriza trocar nome ou amostra já documentados",()=>{const p={...profile(),sample:"098552"};assert.ok(validate({...p,name:"Outra ave"},[p]));assert.ok(validate({...p,sample:"T4200"},[p]));assert.ok(validate({...p,sample:""},[p]));assert.equal(validate(p,[p]),null)});
+test("amostra repetida entre CIGs distintos entra em quarentena",()=>{const p={...profile(),sample:"098552"};assert.ok(validate(p,[{...p,cig:"B",ring:"RJ 000124"}]));assert.equal(validate(p,[{...p,cig:"B",ring:"RJ 000124",sample:"98552"}]),null)});
