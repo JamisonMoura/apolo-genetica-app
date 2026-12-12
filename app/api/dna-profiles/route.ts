@@ -25,9 +25,12 @@ export async function PUT(r:Request){
  const invalid=validate(p);if(invalid)return Response.json({error:invalid},{status:400});
  try{const old=await readProfiles(r);if(old.status!==200)return Response.json({error:"Não foi possível verificar colisões"},{status:old.status});
  const conflict=validate(p,old.profiles);if(conflict)return Response.json({error:conflict},{status:409});
- const res=await fetch(`${SUPABASE_URL}/rest/v1/dna_profiles?on_conflict=cig`,{method:"POST",headers:{...h(r),Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({cig:p.cig,data:p,updated_at:new Date().toISOString()})});
+ // No upsert: concurrent insertion of an identical CIG must conflict, not overwrite.
+ if(old.profiles.some(q=>q!==null&&typeof q==="object"&&"cig" in q&&typeof q.cig==="string"&&q.cig.trim().toLowerCase()===p.cig.trim().toLowerCase()))return Response.json({error:"CIG existente: correção documental auditada obrigatória."},{status:409});
+ const res=await fetch(`${SUPABASE_URL}/rest/v1/dna_profiles`,{method:"POST",headers:{...h(r),Prefer:"return=minimal"},body:JSON.stringify({cig:p.cig,data:p,updated_at:new Date().toISOString()})});
  if(res.status===409)return Response.json({error:"Conflito de CIG/anilha detectado pelo banco. Recarregue antes de tentar novamente."},{status:409});
  return res.ok?Response.json({ok:true}):Response.json({error:"Não foi possível gravar o perfil DNA."},{status:res.status});
  }catch{return Response.json({error:"Banco DNA indisponível; gravação não confirmada."},{status:503})}
 }
-export async function DELETE(r:Request){const cig=new URL(r.url).searchParams.get("cig");if(!cig)return Response.json({error:"cig is required"},{status:400});const res=await fetch(`${SUPABASE_URL}/rest/v1/dna_profiles?cig=eq.${encodeURIComponent(cig)}`,{method:"DELETE",headers:h(r)});return res.ok?Response.json({ok:true}):Response.json({error:await res.text()},{status:res.status})}
+// Hard deletion is disabled until an authorized, audited archival workflow exists.
+export async function DELETE(){return Response.json({error:"Exclusão definitiva bloqueada; utilize revisão documental autorizada."},{status:405,headers:{Allow:"GET, PUT"}})}
