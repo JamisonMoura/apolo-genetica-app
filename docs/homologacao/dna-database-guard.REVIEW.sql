@@ -10,6 +10,8 @@ LOCK TABLE public.dna_profiles IN SHARE ROW EXCLUSIVE MODE;
 -- These records require documentary identity review before any new association.
 CREATE UNIQUE INDEX apolo_dna_cig_normalized_uq
   ON public.dna_profiles ((lower(btrim(cig))));
+-- Temporary conservative quarantine index, NOT a universal identity rule.
+-- Do not apply until legitimate historical suffix collisions have a separate identity model.
 CREATE UNIQUE INDEX apolo_dna_literal_suffix_uq
   ON public.dna_profiles ((right(btrim(data->>'ring'), 6)))
   WHERE btrim(data->>'ring') ~ '[0-9]{6}$';
@@ -54,6 +56,11 @@ BEGIN
     OR coalesce(btrim(p_new_data->>'sample'),'')='' THEN
     RAISE EXCEPTION 'Identity change or missing identity; quarantine' USING ERRCODE='22023';
   END IF;
+  -- This routine is only for molecular corrections, not changes to unrelated metadata.
+  IF (p_new_data - 'alleles' - 'review') IS DISTINCT FROM
+     (previous.data - 'alleles' - 'review') THEN
+    RAISE EXCEPTION 'Non-molecular metadata changed; quarantine' USING ERRCODE='22023';
+  END IF;
   IF jsonb_typeof(p_new_data->'alleles') IS DISTINCT FROM 'object'
     OR jsonb_typeof(p_new_data->'review') IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION 'Missing markers or review' USING ERRCODE='22023';
@@ -71,7 +78,7 @@ BEGIN
     END IF;
     IF jsonb_array_length(pair)<>2 OR review->>'status' IS NULL
       OR review->>'status' NOT IN ('confirmed','inconclusive')
-      OR review->>'snapshot' IS NULL OR (review->>'snapshot')::jsonb IS DISTINCT FROM pair THEN
+      OR jsonb_typeof(review->'snapshot') IS DISTINCT FROM 'string' OR (review->>'snapshot')::jsonb IS DISTINCT FROM pair THEN
       RAISE EXCEPTION 'Invalid or stale review: %',marker USING ERRCODE='22023';
     END IF;
     FOR a IN SELECT value FROM jsonb_array_elements(pair) LOOP
