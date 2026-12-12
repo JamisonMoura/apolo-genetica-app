@@ -48,3 +48,14 @@ test("historical HTML is parsed as JSON, without running its scripts",()=>{
  assert.deepEqual(readHistory(html),[r]);
  assert.throws(()=>readHistory("<script>no data</script>"));
 });
+
+test("historical ambiguity and other unresolved documentary warnings never enter candidate queue",()=>{
+ const a={...record(1,"AAA 000123","A"),warning:"Correspondência ambígua",verified:true};
+ const b={...record(2,"AAA 000124","B"),warning:"Laudo de filiação; marcador ausente",verified:true};
+ const c={...record(3,"AAA 000125","C"),warning:"  "};
+ const p=plan([a,b,c],[]);
+ assert.equal(p.counts.quarantine,2);
+ assert.equal(p.counts.candidate_for_document_review,1);
+ assert.equal(p.rows[0].historicalWarning,a.warning);
+ assert.ok(p.rows.slice(0,2).every(r=>r.reasons.includes("historical_warning_requires_review")&&!r.writeAuthorized));
+});
