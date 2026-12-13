@@ -84,3 +84,47 @@ jobs:
           SQL
           # Legacy records are retained, not considered safe for automatic identity linking.
           echo "Candidate index checks complete; no production database accessed."
+
+      - name: Candidate least privilege on disposable PostgreSQL
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg() {
+            docker exec -i "$PG_CONTAINER" psql -X -U apolo_test -d apolo_test -v ON_ERROR_STOP=1 -v VERBOSITY=verbose "$@"
+          }
+          pg <<'SQL'
+          CREATE ROLE apolo_anon NOLOGIN;
+          CREATE ROLE apolo_authenticated NOLOGIN;
+          CREATE ROLE apolo_validated_writer NOLOGIN;
+          ALTER TABLE dna_profiles ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE dna_profiles FORCE ROW LEVEL SECURITY;
+          REVOKE ALL ON dna_profiles FROM PUBLIC, apolo_anon, apolo_authenticated, apolo_validated_writer;
+          GRANT SELECT ON dna_profiles TO apolo_authenticated, apolo_validated_writer;
+          GRANT INSERT ON dna_profiles TO apolo_validated_writer;
+          CREATE POLICY authenticated_read ON dna_profiles FOR SELECT TO apolo_authenticated USING (true);
+          CREATE POLICY writer_read ON dna_profiles FOR SELECT TO apolo_validated_writer USING (true);
+          CREATE POLICY writer_insert ON dna_profiles FOR INSERT TO apolo_validated_writer WITH CHECK (true);
+          SQL
+          deny() {
+            local role="$1" stmt="$2"
+            if pg -c "SET ROLE $role; $stmt" >denied.log 2>&1; then
+              echo "Unexpected permission: $role / $stmt"; exit 1
+            fi
+            grep -q '42501' denied.log
+          }
+          deny apolo_anon 'SELECT * FROM dna_profiles'
+          for role in apolo_anon apolo_authenticated; do
+            deny "$role" "INSERT INTO dna_profiles(cig,data) VALUES ('X','{}')"
+            deny "$role" "UPDATE dna_profiles SET data='{}' WHERE cig='A'"
+            deny "$role" "DELETE FROM dna_profiles WHERE cig='A'"
+            deny "$role" "TRUNCATE dna_profiles"
+          done
+          test "$(pg -Atc 'SET ROLE apolo_authenticated; SELECT count(*) FROM dna_profiles' | tail -1)" = 4
+          pg -c "SET ROLE apolo_validated_writer; INSERT INTO dna_profiles(cig,data) VALUES ('W','{\"sample\":\"S04\",\"ring\":\"TEST 100004\"}')"
+          deny apolo_validated_writer "UPDATE dna_profiles SET data='{}' WHERE cig='A'"
+          deny apolo_validated_writer "DELETE FROM dna_profiles WHERE cig='A'"
+          deny apolo_validated_writer "TRUNCATE dna_profiles"
+          test "$(pg -Atc 'SELECT count(*) FROM dna_profiles')" = 5
+          echo "Candidate grants verified on synthetic roles only; no production access."
