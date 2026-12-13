@@ -1,0 +1,86 @@
+name: PostgreSQL isolated integrity
+on:
+  push:
+    branches: ['homologacao/cig-validacao']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres-integrity:
+    if: github.ref == 'refs/heads/homologacao/cig-validacao'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: apolo_test
+          POSTGRES_PASSWORD: synthetic-ci-only
+          POSTGRES_DB: apolo_test
+        options: >-
+          --health-cmd "pg_isready -U apolo_test -d apolo_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Candidate indexes against disposable PostgreSQL
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg() {
+            docker exec -i "$PG_CONTAINER" psql -X -U apolo_test -d apolo_test -v ON_ERROR_STOP=1 -v VERBOSITY=verbose "$@"
+          }
+          pg <<'SQL'
+          CREATE TABLE dna_profiles (cig text PRIMARY KEY, data jsonb NOT NULL, updated_at timestamptz DEFAULT now());
+          CREATE UNIQUE INDEX dna_profiles_cig_normalized_uq ON dna_profiles (lower(btrim(cig)));
+          CREATE UNIQUE INDEX dna_profiles_sample_normalized_uq ON dna_profiles (upper(btrim(data->>'sample')))
+            WHERE nullif(btrim(data->>'sample'), '') IS NOT NULL;
+          CREATE UNIQUE INDEX dna_profiles_ring_suffix_uq ON dna_profiles ((substring(btrim(data->>'ring') from '[0-9]{6}$')))
+            WHERE btrim(data->>'ring') ~ '[0-9]{6}$';
+          SQL
+          race() {
+            local name="$1" a="$2" b="$3" ra rb failed
+            pg -c "TRUNCATE dna_profiles;"
+            pg -c "BEGIN; $a; SELECT pg_sleep(2); COMMIT;" >"$name-a.log" 2>&1 &
+            local pa=$!
+            pg -c "BEGIN; $b; SELECT pg_sleep(2); COMMIT;" >"$name-b.log" 2>&1 &
+            local pb=$!
+            ra=0; rb=0
+            wait "$pa" || ra=$?
+            wait "$pb" || rb=$?
+            cat "$name-a.log" "$name-b.log"
+            if [[ "$ra" = 0 && "$rb" != 0 ]]; then failed="$name-b.log"
+            elif [[ "$rb" = 0 && "$ra" != 0 ]]; then failed="$name-a.log"
+            else echo "Expected exactly one successful transaction: $name"; exit 1; fi
+            grep -q '23505' "$failed"
+            test "$(pg -Atc 'SELECT count(*) FROM dna_profiles')" = 1
+          }
+          race sample \
+            "INSERT INTO dna_profiles(cig,data) VALUES ('A','{\"sample\":\"S01\",\"ring\":\"TEST 100001\"}')" \
+            "INSERT INTO dna_profiles(cig,data) VALUES ('B','{\"sample\":\" s01 \",\"ring\":\"TEST 100002\"}')"
+          race ring \
+            "INSERT INTO dna_profiles(cig,data) VALUES ('A','{\"sample\":\"S01\",\"ring\":\"TEST 100001\"}')" \
+            "INSERT INTO dna_profiles(cig,data) VALUES ('B','{\"sample\":\"S02\",\"ring\":\"OTHER 100001 \"}')"
+          race cig \
+            "INSERT INTO dna_profiles(cig,data) VALUES ('A','{\"sample\":\"S01\",\"ring\":\"TEST 100001\"}')" \
+            "INSERT INTO dna_profiles(cig,data) VALUES (' a ','{\"sample\":\"S02\",\"ring\":\"TEST 100002\"}')"
+          pg <<'SQL'
+          TRUNCATE dna_profiles;
+          INSERT INTO dna_profiles(cig,data) VALUES
+            ('A','{"sample":"S01","ring":"TEST 100001"}'),
+            ('B','{"sample":"S02","ring":"TEST 100002"}'),
+            ('C','{"sample":"","ring":"LEGACY 12/13 123"}'),
+            ('D','{"ring":"LEGACY 12/13 123"}');
+          BEGIN;
+          INSERT INTO dna_profiles(cig,data) VALUES ('E','{"sample":"S03","ring":"TEST 100003"}');
+          ROLLBACK;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM dna_profiles) <> 4 THEN RAISE EXCEPTION 'Unexpected row count'; END IF;
+            IF EXISTS (SELECT FROM dna_profiles WHERE cig='E') THEN RAISE EXCEPTION 'Rollback failed'; END IF;
+          END $$;
+          SQL
+          # Legacy records are retained, not considered safe for automatic identity linking.
+          echo "Candidate index checks complete; no production database accessed."
