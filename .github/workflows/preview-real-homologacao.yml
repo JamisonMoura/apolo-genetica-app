@@ -1,0 +1,116 @@
+name: Preview privado - fluxo real sem mocks
+on:
+  push:
+    branches: ['homologacao/cig-validacao']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apolo-preview-real-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_APOLO_HOMOLOGATION: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
+      - name: Install pinned Chromium and WebKit
+        run: |
+          npm install --prefix "$RUNNER_TEMP/apolo-browser" --no-save --package-lock=false --ignore-scripts playwright@1.51.1
+          node "$RUNNER_TEMP/apolo-browser/node_modules/playwright/cli.js" install --with-deps chromium webkit
+      - name: Actual isolated UI, local persistence and API denial
+        env:
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/apolo-browser/node_modules/playwright/index.mjs
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {pathToFileURL} from 'node:url';
+          import {startNext} from './tests/next-runtime.mjs';
+          import {markers} from './app/cig-validation.ts';
+          const {chromium,webkit}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+          const app=await startNext();
+          try {
+            for(const [route,methods] of Object.entries({
+              'birds':['GET','PUT','DELETE'],
+              'deleted-birds':['GET','POST'],
+              'plans':['GET','POST'],
+              'dna-profiles':['GET','PUT','DELETE']
+            })) {
+              for(const method of methods) {
+                const res=await fetch(app.url+'/api/'+route,{method,headers:{'content-type':'application/json'},...(['PUT','POST'].includes(method)?{body:'{}'}:{})});
+                assert.equal(res.status,403,route+' '+method);
+              }
+            }
+            for(const [engine,label,viewport] of [
+              [chromium,'Chromium desktop',{width:1440,height:900}],
+              [webkit,'WebKit mobile viewport',{width:390,height:844}]
+            ]) {
+              const browser=await engine.launch({headless:true});
+              try {
+                const context=await browser.newContext({viewport,isMobile:viewport.width<500,hasTouch:viewport.width<500,serviceWorkers:'block'});
+                const external=[];
+                await context.route('**/*',route=>{
+                  const url=new URL(route.request().url());
+                  if(url.origin!==app.url){external.push(url.origin+url.pathname);return route.abort()}
+                  return route.continue();
+                });
+                const errors=[];
+                const page=await context.newPage();
+                page.on('pageerror',e=>errors.push(e.message));
+                const enter=async p=>{
+                  await p.goto(app.url);
+                  await p.getByRole('button',{name:'Entrar em homologação'}).click();
+                  await p.locator('.app-shell').waitFor();
+                  await p.getByText(/HOMOLOGAÇÃO ISOLADA — alterações somente neste navegador/).waitFor();
+                  if(viewport.width<500)await p.locator('.mobile-menu').click();
+                  await p.locator(viewport.width<500?'.drawer':'.sidebar').getByRole('button',{name:'Paternidade DNA',exact:true}).click();
+                };
+                await enter(page);
+                await page.getByRole('button',{name:'Banco de CIGs (0)'}).click();
+                await page.getByPlaceholder('Ex.: CIG-0001').fill('SYNTH-PREVIEW');
+                await page.getByPlaceholder('Ex.: Johann').fill('Ave sintética de teste');
+                await page.getByPlaceholder('Ex.: SP 3,0 AAA 000123').fill('SP 3.0 AAA 000123');
+                await page.getByPlaceholder('Ex.: NU312074').fill('SYNTH-SAMPLE');
+                for(const m of markers) {
+                  const select=page.getByLabel('Conferência '+m,{exact:true});
+                  const tr=select.locator('xpath=ancestor::tr');
+                  await tr.locator('input').nth(0).fill('120');
+                  await tr.locator('input').nth(1).fill('122');
+                  await select.selectOption('confirmed');
+                }
+                await page.getByRole('button',{name:'Salvar perfil DNA'}).click();
+                await page.getByRole('button',{name:'Banco de CIGs (1)'}).waitFor();
+                const snapshot=await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles'));
+                const saved=JSON.parse(snapshot);
+                assert.equal(saved.length,1);assert.equal(saved[0].cig,'SYNTH-PREVIEW');
+                assert.equal(Object.keys(saved[0].review).length,15);
+                await enter(page);
+                await page.getByRole('button',{name:'Banco de CIGs (1)'}).click();
+                await page.getByText('SYNTH-PREVIEW',{exact:true}).waitFor();
+                assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles')),snapshot);
+                assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-access-token')),null);
+                assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Document overflow');
+                assert.deepEqual(errors,[]);
+                assert.deepEqual(external,[],'Preview unexpectedly requested external network');
+                // Independent browser context must not see the first context's synthetic profile.
+                const other=await browser.newContext({viewport,isMobile:viewport.width<500,hasTouch:viewport.width<500,serviceWorkers:'block'});
+                await other.route('**/*',route=>new URL(route.request().url()).origin===app.url?route.continue():route.abort());
+                const second=await other.newPage();
+                await enter(second);
+                await second.getByRole('button',{name:'Banco de CIGs (0)'}).waitFor();
+                await other.close();await context.close();
+                console.log('PASS '+label+': real preview, save, reload, independent context, no production traffic');
+              } finally { await browser.close(); }
+            }
+          } finally { await app.stop(); }
+          JS
