@@ -128,3 +128,88 @@ jobs:
           deny apolo_validated_writer "TRUNCATE dna_profiles"
           test "$(pg -Atc 'SELECT count(*) FROM dna_profiles')" = 5
           echo "Candidate grants verified on synthetic roles only; no production access."
+
+      - name: Atomic audit and stale correction on disposable PostgreSQL
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg() {
+            docker exec -i "$PG_CONTAINER" psql -X -U apolo_test -d apolo_test -v ON_ERROR_STOP=1 -v VERBOSITY=verbose "$@"
+          }
+          pg <<'SQL'
+          CREATE TABLE dna_correction_audit (
+            audit_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            cig text NOT NULL,
+            previous_data jsonb NOT NULL,
+            corrected_data jsonb NOT NULL,
+            evidence_sha256 text NOT NULL CHECK(evidence_sha256 ~ '^[0-9a-f]{64}$'),
+            recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+          );
+          REVOKE ALL ON dna_correction_audit FROM PUBLIC, apolo_anon, apolo_authenticated, apolo_validated_writer;
+          -- Synthetic-only candidate; no application role may call it.
+          CREATE FUNCTION candidate_correct_dna(p_cig text, p_expected jsonb, p_corrected jsonb, p_evidence text)
+          RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+          DECLARE prior jsonb;
+          BEGIN
+            IF p_expected IS NULL OR p_corrected IS NULL OR p_evidence IS NULL OR p_evidence !~ '^[0-9a-f]{64}$' OR p_expected = p_corrected THEN
+              RAISE EXCEPTION 'Missing evidence or change' USING ERRCODE='22023';
+            END IF;
+            SELECT data INTO prior FROM public.dna_profiles WHERE cig=p_cig FOR UPDATE;
+            IF NOT FOUND OR prior IS DISTINCT FROM p_expected THEN
+              RAISE EXCEPTION 'Stale or missing record' USING ERRCODE='40001';
+            END IF;
+            IF (prior->>'ring') IS DISTINCT FROM (p_corrected->>'ring') OR
+               (prior->>'sample') IS DISTINCT FROM (p_corrected->>'sample') OR
+               (prior->>'name') IS DISTINCT FROM (p_corrected->>'name') OR
+               (prior->>'cig') IS DISTINCT FROM (p_corrected->>'cig') THEN
+              RAISE EXCEPTION 'Identity changes require separate evidence workflow' USING ERRCODE='22023';
+            END IF;
+            INSERT INTO public.dna_correction_audit(cig,previous_data,corrected_data,evidence_sha256)
+              VALUES(p_cig,prior,p_corrected,p_evidence);
+            UPDATE public.dna_profiles SET data=p_corrected, updated_at=clock_timestamp()
+              WHERE cig=p_cig AND data=p_expected;
+            IF NOT FOUND THEN RAISE EXCEPTION 'Compare-and-swap failed' USING ERRCODE='40001'; END IF;
+          END $$;
+          REVOKE ALL ON FUNCTION candidate_correct_dna(text,jsonb,jsonb,text) FROM PUBLIC, apolo_anon, apolo_authenticated, apolo_validated_writer;
+          SQL
+          before='{"sample":"S01","ring":"TEST 100001"}'
+          first='{"sample":"S01","ring":"TEST 100001","synthetic":"first"}'
+          second='{"sample":"S01","ring":"TEST 100001","synthetic":"second"}'
+          sha=$(printf 'synthetic-evidence-only' | sha256sum | cut -d' ' -f1)
+          pg -c "BEGIN; SELECT candidate_correct_dna('A','$before','$first','$sha'); SELECT pg_sleep(2); COMMIT;" >correction-a.log 2>&1 &
+          pa=$!
+          pg -c "BEGIN; SELECT candidate_correct_dna('A','$before','$second','$sha'); SELECT pg_sleep(2); COMMIT;" >correction-b.log 2>&1 &
+          pb=$!
+          ra=0; rb=0
+          wait "$pa" || ra=$?
+          wait "$pb" || rb=$?
+          cat correction-a.log correction-b.log
+          if [[ "$ra" = 0 && "$rb" != 0 ]]; then failed=correction-b.log
+          elif [[ "$rb" = 0 && "$ra" != 0 ]]; then failed=correction-a.log
+          else echo "Expected exactly one correction"; exit 1; fi
+          grep -q '40001' "$failed"
+          test "$(pg -Atc "SELECT count(*) FROM dna_correction_audit")" = 1
+          test "$(pg -Atc "SELECT count(*) FROM dna_profiles p JOIN dna_correction_audit a USING(cig) WHERE p.data=a.corrected_data AND a.previous_data='$before'::jsonb AND a.evidence_sha256='$sha'")" = 1
+          current=$(pg -Atc "SELECT data FROM dna_profiles WHERE cig='A'")
+          next='{"sample":"S01","ring":"TEST 100001","synthetic":"rollback"}'
+          pg -c "BEGIN; SELECT candidate_correct_dna('A','$current','$next','$sha'); ROLLBACK;"
+          test "$(pg -Atc "SELECT data FROM dna_profiles WHERE cig='A'")" = "$current"
+          test "$(pg -Atc 'SELECT count(*) FROM dna_correction_audit')" = 1
+          for role in apolo_anon apolo_authenticated apolo_validated_writer; do
+            if pg -c "SET ROLE $role; SELECT candidate_correct_dna('A','$current','$next','$sha')" >denied-correction.log 2>&1; then
+              echo "Unauthorized correction: $role"; exit 1
+            fi
+            grep -q '42501' denied-correction.log
+          done
+          if pg -c "SELECT candidate_correct_dna('A','$current','{\"sample\":\"OTHER\",\"ring\":\"TEST 100001\"}','$sha')" >identity.log 2>&1; then
+            echo "Unexpected identity change"; exit 1
+          fi
+          grep -q '22023' identity.log
+          if pg -c "SELECT candidate_correct_dna('A','$current','$next','')" >evidence.log 2>&1; then
+            echo "Unexpected evidence-less change"; exit 1
+          fi
+          grep -q '22023' evidence.log
+          test "$(pg -Atc 'SELECT count(*) FROM dna_correction_audit')" = 1
+          echo "Synthetic audit, stale write, rollback, access and identity checks complete."
