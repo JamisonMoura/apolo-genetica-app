@@ -4,14 +4,14 @@ import {createServer} from "node:http";
 import {once} from "node:events";
 import {startNext} from "./next-runtime.mjs";
 import {markers} from "../app/cig-validation.ts";
-const make=(cig="SYNTH-A",ring="000123")=>({cig,name:"Ave sintética",ring,alleles:Object.fromEntries(markers.map(m=>[m,["120","122"]])),review:Object.fromEntries(markers.map(m=>[m,{status:"confirmed",snapshot:'["120","122"]'}]))});
+const make=(cig="SYNTH-A",ring="AAA SP 3.0 000123")=>({cig,name:"Ave sintética",ring,alleles:Object.fromEntries(markers.map(m=>[m,["120","122"]])),review:Object.fromEntries(markers.map(m=>[m,{status:"confirmed",snapshot:'["120","122"]'}]))});
 test("DNA API rejects incomplete reviews, late-page collisions, upstream failures; accepts valid synthetic profiles",async()=>{
- let rows=Array.from({length:501},(_,i)=>({data:make("SYNTH-"+i,String(100000+i))}));rows[500]={data:make("SYNTH-LATE","000123")};
- let posts=0,deletes=0,readFailure=false,writeConflict=false;
+ let rows=Array.from({length:501},(_,i)=>({data:make("SYNTH-"+i,"AAA SP 3.0 "+String(100000+i))}));rows[500]={data:make("SYNTH-LATE","000123")};
+ let reads=0,posts=0,deletes=0,readFailure=false,writeConflict=false;
  const mock=createServer(async(req,res)=>{
   const url=new URL(req.url,"http://localhost");
   if(url.pathname!=="/rest/v1/dna_profiles"){res.writeHead(404).end();return}
-  if(req.method==="GET"){if(readFailure){res.writeHead(503).end();return}const offset=Number(url.searchParams.get("offset")||0);const data=rows.slice(offset,offset+500);res.writeHead(200,{"Content-Type":"application/json","Content-Range":offset+"-"+(offset+data.length-1)+"/"+rows.length});res.end(JSON.stringify(data));return}
+  if(req.method==="GET"){reads++;if(readFailure){res.writeHead(503).end();return}const offset=Number(url.searchParams.get("offset")||0);const data=rows.slice(offset,offset+500);res.writeHead(200,{"Content-Type":"application/json","Content-Range":offset+"-"+(offset+data.length-1)+"/"+rows.length});res.end(JSON.stringify(data));return}
   if(req.method==="POST"){posts++;assert.equal(url.searchParams.has("on_conflict"),false);assert.equal(req.headers.prefer,"return=minimal");for await(const _ of req){}res.writeHead(writeConflict?409:201).end();return}if(req.method==="DELETE"){deletes++;res.writeHead(204).end();return}res.writeHead(405).end();
  });
  mock.listen(0,"127.0.0.1");await once(mock,"listening");let app;
@@ -19,16 +19,21 @@ test("DNA API rejects incomplete reviews, late-page collisions, upstream failure
  app=await startNext("http://127.0.0.1:"+mock.address().port);
  const call=(p)=>fetch(app.url+"/api/dna-profiles",{method:"PUT",headers:{"Content-Type":"application/json",Authorization:"Bearer synthetic"},body:JSON.stringify(p)});
  let p=make();delete p.review.UN38;assert.equal((await call(p)).status,400);assert.equal(posts,0);
+ assert.equal((await call(make("SYNTH-BARE","000124"))).status,400);
+ assert.equal((await call({...make("SYNTH-BARE-SOURCE","AAA SP 3.0 000124"),sourceRing:"000124"})).status,400);
+ assert.equal(reads,0);assert.equal(posts,0);
  assert.equal((await call(make())).status,409);assert.equal(posts,0);
- p=make("SYNTH-NEW","000124");p.sourceRing="000125";assert.equal((await call(p)).status,400);
- assert.equal((await call(make("SYNTH-NEW","000124"))).status,200);assert.equal(posts,1);
- writeConflict=true;assert.equal((await call(make("SYNTH-NEW","000124"))).status,409);assert.equal(posts,2);
- rows.push({data:make("SYNTH-NEW","000124")});
- assert.equal((await call(make("SYNTH-NEW","000124"))).status,409);assert.equal(posts,2);
- const altered=make("SYNTH-NEW","000124");altered.alleles.UN38=["120","124"];altered.review.UN38.snapshot=JSON.stringify(altered.alleles.UN38);
+ rows[500]={data:make("SYNTH-LATE","BBB RJ 3.0 000123")};
+ assert.equal((await call(make())).status,409);assert.equal(posts,0);
+ p=make("SYNTH-NEW","AAA SP 3.0 000124");p.sourceRing="AAA SP 3.0 000125";assert.equal((await call(p)).status,400);
+ assert.equal((await call(make("SYNTH-NEW","AAA SP 3.0 000124"))).status,200);assert.equal(posts,1);
+ writeConflict=true;assert.equal((await call(make("SYNTH-NEW","AAA SP 3.0 000124"))).status,409);assert.equal(posts,2);
+ rows.push({data:make("SYNTH-NEW","AAA SP 3.0 000124")});
+ assert.equal((await call(make("SYNTH-NEW","AAA SP 3.0 000124"))).status,409);assert.equal(posts,2);
+ const altered=make("SYNTH-NEW","AAA SP 3.0 000124");altered.alleles.UN38=["120","124"];altered.review.UN38.snapshot=JSON.stringify(altered.alleles.UN38);
  assert.equal((await call(altered)).status,409);assert.equal(posts,2);
  assert.equal((await fetch(app.url+"/api/dna-profiles?cig=SYNTH-NEW",{method:"DELETE",headers:{Authorization:"Bearer synthetic"}})).status,405);assert.equal(deletes,0);
- readFailure=true;assert.equal((await call(make("SYNTH-NEW","000124"))).status,503);assert.equal(posts,2);
+ readFailure=true;assert.equal((await call(make("SYNTH-NEW","AAA SP 3.0 000124"))).status,503);assert.equal(posts,2);
  assert.equal((await fetch(app.url+"/api/dna-profiles")).status,503);
  const denied=await fetch(app.url+"/api/cig-import",{method:"POST"});assert.equal(denied.status,401);
  const fd=new FormData();fd.set("file",new Blob(["%PDF-1.4\n%%EOF"],{type:"application/pdf"}),"synthetic.pdf");
