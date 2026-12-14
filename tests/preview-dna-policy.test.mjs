@@ -17,11 +17,15 @@ test("isolated preview refuses existing DNA changes and hard deletes, preserving
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   const { appFetch, previewMode } = await import("data:text/javascript;base64," + Buffer.from(compiled).toString("base64"));
   assert.equal(previewMode, true);
-  const p = { cig:"SYNTH-A", name:"Synthetic", ring:"000123",
+  const p = { cig:"SYNTH-A", name:"Synthetic", ring:"AAA SP 3.0 000123",
     alleles:Object.fromEntries(markers.map(m=>[m,["120","122"]])),
     review:Object.fromEntries(markers.map(m=>[m,{status:"confirmed",snapshot:'["120","122"]'}])) };
   const put = p => appFetch("/api/dna-profiles", {method:"PUT",body:JSON.stringify(p)});
+  assert.equal((await put({...p,ring:"000123"})).status,400);
+  assert.equal((await put({...p,sourceRing:"000123"})).status,400);
+  assert.deepEqual((await (await appFetch("/api/dna-profiles")).json()).profiles,[]);
   assert.equal((await put(p)).status,200);
+  assert.equal((await put({...p,cig:"SYNTH-B",ring:"BBB RJ 3.0 000123"})).status,409);
   const changed = structuredClone(p);
   changed.alleles.UN38 = ["120","124"];
   changed.review.UN38.snapshot = JSON.stringify(changed.alleles.UN38);
