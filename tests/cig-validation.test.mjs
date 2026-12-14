@@ -1,4 +1,4 @@
-import test from "node:test";import assert from "node:assert/strict";import {markers,suffix,validate,compareLocus,profileStatus,reviewedAlleles,sameFullRing} from "../app/cig-validation.ts";
+import test from "node:test";import assert from "node:assert/strict";import {markers,suffix,validate,compareLocus,profileStatus,reviewedAlleles,sameFullRing,validateNewProfile} from "../app/cig-validation.ts";
 const profile=()=>({cig:"A",name:"Ave",ring:"SP AAA 000123",alleles:Object.fromEntries(markers.map(m=>[m,["120","122"]])),review:Object.fromEntries(markers.map(m=>[m,{status:"confirmed",snapshot:'["120","122"]'}]))});
 test("seis dígitos",()=>{assert.equal(suffix("SP AAA 000123"),"000123");assert.equal(suffix("123"),"")});
 test("15 conferidos",()=>assert.equal(validate(profile()),null));
@@ -21,3 +21,5 @@ test("mesmo CIG não autoriza trocar nome ou amostra já documentados",()=>{cons
 test("amostra repetida entre CIGs distintos entra em quarentena",()=>{const p={...profile(),sample:"098552"};assert.ok(validate(p,[{...p,cig:"B",ring:"RJ 000124"}]));assert.equal(validate(p,[{...p,cig:"B",ring:"RJ 000124",sample:"98552"}]),null)});
 
 test("associação individual requer anilha completa e não só seis dígitos",()=>{assert.equal(sameFullRing("SP AAA 000123","RJ BBB 000123"),false);assert.equal(sameFullRing("SP AAA 000123","000123"),false);assert.equal(sameFullRing("000123","000123"),false);assert.equal(sameFullRing("sp aaa 000123"," SP AAA 000123 "),true);assert.equal(sameFullRing("SP AAA 123","SP AAA 123"),false);assert.equal(sameFullRing(undefined,null),false)});
+
+test("nova gravação exige anilha completa na API e no preview",()=>{const p=profile();assert.ok(validateNewProfile({...p,ring:"000123"}));assert.ok(validateNewProfile({...p,sourceRing:"000123"}));assert.ok(validateNewProfile({...p,sourceRing:"RJ BBB 000123"}));assert.equal(validateNewProfile(p),null);assert.equal(validateNewProfile({...p,sourceRing:"sp aaa 000123"}),null);assert.ok(validateNewProfile(p,[{...p,cig:"B"}]));});

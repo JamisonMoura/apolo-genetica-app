@@ -1,4 +1,4 @@
-import { validate } from "./cig-validation";
+import { validateNewProfile } from "./cig-validation";
 
 export const previewMode = process.env.NEXT_PUBLIC_APOLO_HOMOLOGATION === "1";
 export const previewToken = "isolated-preview-no-production-token";
@@ -58,9 +58,9 @@ export async function appFetch(input: string, init?: RequestInit): Promise<Respo
     try { body = JSON.parse(init.body); } catch { return json({ error: "JSON inválido." }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "JSON inválido." }, 400);
     if (key === "dna-profiles" && method === "PUT") {
-      const error = validate(body);
+      const error = validateNewProfile(body);
       if (error) return json({ error }, 400);
-      const conflict = validate(body, rows);
+      const conflict = validateNewProfile(body, rows);
       if (conflict) return json({ error: conflict }, 409);
       if (rows.some(row => typeof row.cig === "string" && typeof body.cig === "string" && row.cig.trim().toLowerCase() === body.cig.trim().toLowerCase())) {
         return json({ error: "CIG existente: correção documental auditada obrigatória." }, 409);

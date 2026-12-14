@@ -1,4 +1,4 @@
-import { validate } from "../../cig-validation";
+import { validateNewProfile } from "../../cig-validation";
 const SUPABASE_URL=process.env.APOLO_DNA_SUPABASE_URL || "https://rxetfbsvnyzdcyuzhmfi.supabase.co";
 const SUPABASE_KEY="sb_publishable_EffrEgdpf9_YxTAySUnCqA_p5Bu_Q7p";
 // Defense in depth: never rely solely on the Next.js proxy to isolate this route.
@@ -31,9 +31,9 @@ export async function GET(r:Request){
 export async function PUT(r:Request){
  if(isolatedRequest())return isolationDenied();
  let p:any;try{p=await r.json()}catch{return Response.json({error:"JSON inválido"},{status:400})}
- const invalid=validate(p);if(invalid)return Response.json({error:invalid},{status:400});
+ const invalid=validateNewProfile(p);if(invalid)return Response.json({error:invalid},{status:400});
  try{const old=await readProfiles(r);if(old.status!==200)return Response.json({error:"Não foi possível verificar colisões"},{status:old.status});
- const conflict=validate(p,old.profiles);if(conflict)return Response.json({error:conflict},{status:409});
+ const conflict=validateNewProfile(p,old.profiles);if(conflict)return Response.json({error:conflict},{status:409});
  // No upsert: concurrent insertion of an identical CIG must conflict, not overwrite.
  if(old.profiles.some(q=>q!==null&&typeof q==="object"&&"cig" in q&&typeof q.cig==="string"&&q.cig.trim().toLowerCase()===p.cig.trim().toLowerCase()))return Response.json({error:"CIG existente: correção documental auditada obrigatória."},{status:409});
  const res=await fetch(`${SUPABASE_URL}/rest/v1/dna_profiles`,{method:"POST",headers:{...h(r),Prefer:"return=minimal"},body:JSON.stringify({cig:p.cig,data:p,updated_at:new Date().toISOString()})});

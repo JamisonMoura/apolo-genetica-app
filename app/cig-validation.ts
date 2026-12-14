@@ -26,3 +26,11 @@ export function compareLocus(c:unknown,f:unknown,m?:unknown){if(!pairValid(c)||!
 
 export function profileStatus(p:any, existing:any[]=[]){if(validate(p,existing))return "pending";return markers.some(m=>p.review[m].status==="inconclusive")?"inconclusive":"confirmed"}
 export function reviewedAlleles(p:any, existing:any[]=[]){const status=profileStatus(p,existing);return Object.fromEntries(markers.map(m=>[m,status!=="pending"&&p.review[m].status==="confirmed"?p.alleles[m]:["",""]]))}
+
+// New submissions must carry a complete ring; historical suffix-only records remain searchable but must not be newly written.
+export function validateNewProfile(p:any, existing:any[]=[]):string|null {
+ const error=validate(p,existing);if(error)return error;
+ if(!sameFullRing(p.ring,p.ring))return "Informe a anilha completa; seis dígitos isolados não comprovam identidade.";
+ if(p.sourceRing!==undefined&&!sameFullRing(p.ring,p.sourceRing))return "Anilha completa do certificado divergente ou incompleta.";
+ return null;
+}
