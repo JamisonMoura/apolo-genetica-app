@@ -37,7 +37,7 @@ CREATE TABLE apolo_dna_private.correction_audit (
 ALTER TABLE apolo_dna_private.correction_audit ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE apolo_dna_private.correction_audit FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA apolo_dna_private FROM PUBLIC, anon, authenticated, service_role;
-DO $
+DO $audit_privileges$
 DECLARE r text;
 BEGIN
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
@@ -53,7 +53,7 @@ BEGIN
       RAISE EXCEPTION 'Residual private audit privilege for %', r;
     END IF;
   END LOOP;
-END $;
+END $audit_privileges$;
 
 -- Restrict the function to the database operator. This is NOT an app endpoint.
 -- Exact old row (including timestamp) and certificate evidence are required.
