@@ -76,6 +76,23 @@ jobs:
                   await p.locator(viewport.width<500?'.drawer':'.sidebar').getByRole('button',{name:'Paternidade DNA',exact:true}).click();
                 };
                 await enter(page);
+                const csp=await fetch(app.url);
+                assert.match(csp.headers.get('content-security-policy')||'', /connect-src 'self'/);
+                // A synthetic origin (never production) must be rejected by browser CSP,
+                // even if future application code bypasses the appFetch wrapper.
+                const blocked=await page.evaluate(async()=>{
+                  const violation=new Promise(resolve=>{
+                    const timer=setTimeout(()=>resolve(false),3000);
+                    document.addEventListener('securitypolicyviolation',e=>{
+                      if(e.effectiveDirective==='connect-src'&&e.blockedURI.startsWith('https://apolo-test.invalid')){
+                        clearTimeout(timer);resolve(true);
+                      }
+                    },{once:true});
+                  });
+                  try{await fetch('https://apolo-test.invalid/no-data')}catch{}
+                  return await violation;
+                });
+                assert.equal(blocked,true,'Browser CSP did not block synthetic external fetch');
                 await page.getByRole('button',{name:'Banco de CIGs (0)'}).click();
                 await page.getByPlaceholder('Ex.: CIG-0001').fill('SYNTH-PREVIEW');
                 await page.getByPlaceholder('Ex.: Johann').fill('Ave sintética de teste');
