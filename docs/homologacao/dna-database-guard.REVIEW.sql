@@ -19,6 +19,42 @@ CREATE UNIQUE INDEX apolo_dna_sample_normalized_uq
   ON public.dna_profiles ((upper(btrim(data->>'sample'))))
   WHERE coalesce(btrim(data->>'sample'), '') <> '';
 
+-- Dedicated DNA audit: the shared public.audit_log accepts client inserts.
+-- Keep this evidence out of PostgREST's public schema and do not change
+-- the shared audit table used by other application features.
+CREATE SCHEMA apolo_dna_private;
+REVOKE ALL ON SCHEMA apolo_dna_private FROM PUBLIC, anon, authenticated, service_role;
+CREATE TABLE apolo_dna_private.correction_audit (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  bird_name text,
+  action text NOT NULL CHECK (action = 'DNA_CERTIFICATE_CORRECTION'),
+  old_data jsonb NOT NULL,
+  new_data jsonb NOT NULL,
+  user_id uuid,
+  operator_role text NOT NULL DEFAULT current_user,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE apolo_dna_private.correction_audit ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE apolo_dna_private.correction_audit FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA apolo_dna_private FROM PUBLIC, anon, authenticated, service_role;
+DO $
+DECLARE r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_schema_privilege(r,'apolo_dna_private','USAGE')
+      OR has_schema_privilege(r,'apolo_dna_private','CREATE')
+      OR has_any_column_privilege(r,'apolo_dna_private.correction_audit','SELECT')
+      OR has_any_column_privilege(r,'apolo_dna_private.correction_audit','INSERT')
+      OR has_any_column_privilege(r,'apolo_dna_private.correction_audit','UPDATE')
+      OR has_table_privilege(r,'apolo_dna_private.correction_audit','DELETE')
+      OR has_table_privilege(r,'apolo_dna_private.correction_audit','TRUNCATE')
+      OR has_table_privilege(r,'apolo_dna_private.correction_audit','TRIGGER')
+      OR has_any_column_privilege(r,'apolo_dna_private.correction_audit','REFERENCES') THEN
+      RAISE EXCEPTION 'Residual private audit privilege for %', r;
+    END IF;
+  END LOOP;
+END $;
+
 -- Restrict the function to the database operator. This is NOT an app endpoint.
 -- Exact old row (including timestamp) and certificate evidence are required.
 -- Identity-changing corrections are intentionally excluded from this routine.
@@ -103,7 +139,7 @@ BEGIN
   UPDATE public.dna_profiles SET data=p_new_data, updated_at=clock_timestamp()
     WHERE cig=p_cig AND to_jsonb(dna_profiles)=p_expected_row
     RETURNING * INTO STRICT updated;
-  INSERT INTO public.audit_log(bird_name, action, old_data, new_data, user_id)
+  INSERT INTO apolo_dna_private.correction_audit(bird_name, action, old_data, new_data, user_id)
     VALUES (previous.data->>'name','DNA_CERTIFICATE_CORRECTION',to_jsonb(previous),
       jsonb_build_object('row',to_jsonb(updated),'certificate_sha256',p_certificate_sha256,
         'page',p_certificate_page,'reason',p_reason),auth.uid());

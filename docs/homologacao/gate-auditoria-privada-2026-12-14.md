@@ -1,0 +1,9 @@
+# Gate adicional: integridade da trilha de auditoria — 14/12/2026
+
+Consulta somente leitura ao projeto de produção: 13 perfis e 13 amostras distintas. A tabela public.audit_log tem RLS ativo, mas a política authenticated_insert_audit permite INSERT autenticado com WITH CHECK true; os grants incluem INSERT, UPDATE, DELETE e TRUNCATE para anon, authenticated e service_role. RLS não protege TRUNCATE, e service_role pode contornar RLS. Não foi tentada escrita em produção. Logo, o log público compartilhado não deve servir sozinho como prova de correções de DNA.
+
+Candidato REVIEW: trilha específica de correções em schema privado, sem privilégios para os três papéis de API; função de correção continua SECURITY INVOKER, exige snapshot exato e evidência documental, e grava o antes/depois na mesma transação. Não alterar o audit_log compartilhado nem o fluxo de outros módulos. O operador do banco ainda tem controle administrativo; não se trata de registro imutável perante administradores. Backup externo com acesso restrito continua necessário antes de uma correção real.
+
+Teste acrescentado à fixture PostgreSQL descartável: demonstrar que uma entrada sintética no log compartilhado não afeta a trilha privada; negar leitura, inserção, alteração, exclusão e truncamento da trilha privada para anon, authenticated e service_role, inclusive BYPASSRLS. Os testes anteriores de rollback por falha de auditoria e comparação do registro continuam apontando para a nova trilha. Resultados desta revisão dependem de CI, não representam homologação de banco persistente.
+
+Originais prioritários: nova tentativa de abrir visualmente páginas do PDF coletivo foi recusada por falta de caminho autorizado aos bytes. Nenhuma correção, importação, DDL ou DML executada no Supabase. Preview anterior READY (commit 942360c); não é novo teste de dispositivo físico. Produção permanece bloqueada.

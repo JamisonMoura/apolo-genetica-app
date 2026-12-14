@@ -49,24 +49,24 @@ begin
   perform public.apolo_correct_dna_reviewed('TEST',old_row,jsonb_set(jsonb_set(proposed,'{alleles,UN38}','["120",""]'),'{review,UN38,snapshot}',to_jsonb('["120",""]'::text)),evidence,1,'test'); raise exception 'accepted incomplete confirmed';
  exception when sqlstate '22023' then null; end;
  -- Force audit failure, prove update rolls back with it.
- alter table public.audit_log add constraint fixture_reject check (action <> 'DNA_CERTIFICATE_CORRECTION');
+ alter table apolo_dna_private.correction_audit add constraint fixture_reject check (action <> 'DNA_CERTIFICATE_CORRECTION') NOT VALID;
  begin
   perform public.apolo_correct_dna_reviewed('TEST',old_row,proposed,evidence,1,'test'); raise exception 'accepted audit failure';
  exception when check_violation then null; end;
  select to_jsonb(t) into actual from public.dna_profiles t where cig='TEST';
- if actual is distinct from old_row or exists(select 1 from public.audit_log) then raise exception 'failed correction changed data'; end if;
- alter table public.audit_log drop constraint fixture_reject;
+ if actual is distinct from old_row or exists(select 1 from apolo_dna_private.correction_audit) then raise exception 'failed correction changed data'; end if;
+ alter table apolo_dna_private.correction_audit drop constraint fixture_reject;
  saved:=public.apolo_correct_dna_reviewed('TEST',old_row,proposed,evidence,1,'test');
  select to_jsonb(t) into actual from public.dna_profiles t where cig='TEST';
  if actual is distinct from saved or actual->'data' is distinct from proposed then raise exception 'readback mismatch'; end if;
- if (select count(*) from public.audit_log where old_data=old_row and new_data->'row'=actual and new_data->>'certificate_sha256'=evidence)<>1 then raise exception 'audit mismatch'; end if;
+ if (select count(*) from apolo_dna_private.correction_audit where old_data=old_row and new_data->'row'=actual and new_data->>'certificate_sha256'=evidence)<>1 then raise exception 'audit mismatch'; end if;
  begin
   perform public.apolo_correct_dna_reviewed('TEST',old_row,proposed,evidence,1,'test'); raise exception 'accepted stale snapshot';
  exception when serialization_failure then null; end;
  begin
   perform public.apolo_correct_dna_reviewed('TEST',saved,proposed,evidence,1,'test'); raise exception 'accepted no-op';
  exception when sqlstate '22023' then null; end;
- if (select count(*) from public.audit_log)<>1 then raise exception 'unexpected audit records'; end if;
+ if (select count(*) from apolo_dna_private.correction_audit)<>1 then raise exception 'unexpected audit records'; end if;
 end
 $$;
 -- Independent post-commit reread.
@@ -120,7 +120,46 @@ reset role;
 do $$begin
  if (select count(*) from public.dna_profiles)<>1
  or (select data->'alleles'->'UN38' from public.dna_profiles where cig='TEST') is distinct from '["120","124"]'::jsonb
- or (select count(*) from public.audit_log)<>1 then raise exception 'lockdown changed historical records'; end if;
+ or (select count(*) from apolo_dna_private.correction_audit)<>1 then raise exception 'lockdown changed historical records'; end if;
 end$$;
 SQL
 echo 'Direct write lockdown passed in disposable PostgreSQL fixture.'
+
+# Model the shared log's permissive INSERT policy, without trusting it as evidence.
+"${PSQL[@]}" -d apolo_guard_test <<'SQL'
+grant usage on schema public to authenticated;
+grant select,insert on public.audit_log to authenticated;
+grant usage on sequence public.audit_log_id_seq to authenticated;
+alter table public.audit_log enable row level security;
+create policy shared_audit_insert on public.audit_log for insert to authenticated with check(true);
+create policy shared_audit_read on public.audit_log for select to authenticated using(true);
+set role authenticated;
+insert into public.audit_log(action) values ('DNA_CERTIFICATE_CORRECTION');
+reset role;
+do $$
+declare r text; stmt text;
+begin
+ foreach r in array array['anon','authenticated','service_role'] loop
+  execute format('set local role %I',r);
+  foreach stmt in array array[
+   'select * from apolo_dna_private.correction_audit',
+   'insert into apolo_dna_private.correction_audit(action,old_data,new_data) values (''DNA_CERTIFICATE_CORRECTION'',''{}'',''{}'')',
+   'update apolo_dna_private.correction_audit set old_data=''{}''',
+   'delete from apolo_dna_private.correction_audit',
+   'truncate apolo_dna_private.correction_audit'
+  ] loop
+   begin
+    execute stmt;
+    raise exception 'private audit operation accepted for %: %',r,stmt;
+   exception when insufficient_privilege then null; end;
+  end loop;
+  execute 'reset role';
+ end loop;
+ if (select count(*) from public.audit_log)<>1
+ or (select count(*) from apolo_dna_private.correction_audit)<>1
+ or not exists(select 1 from apolo_dna_private.correction_audit where new_data->'row'->'data'->'alleles'->'UN38'='["120","124"]'::jsonb and operator_role=current_user) then
+  raise exception 'private evidence not preserved';
+ end if;
+end $$;
+SQL
+echo 'Private DNA correction audit isolated from shared client-writable log.'
