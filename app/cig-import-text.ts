@@ -1,4 +1,4 @@
-import { markers } from "./cig-validation";
+import { markers, extractCertificateSample } from "./cig-validation";
 export function parseCertificateText(text:string){
  const normalized=text.replace(/\s+/g," ").trim();
  // Exactly one certificate. Never infer values from neighboring marker names,
@@ -21,5 +21,5 @@ export function parseCertificateText(text:string){
  let name=(normalized.match(/\bNome\s*[:\-]?\s*(.*?)\s+(?=Data de Nasc\b|Informações\b)/i)?.[1]||"").trim();
  if(/^não informado$/i.test(name))name="";
  // CIG is a provisional local identifier, never evidence of a laboratory-issued ID.
- return {profile:{cig:ring,name,ring,sample:"",alleles},filled:markers.filter(m=>alleles[m].some(Boolean)).length};
+ return {profile:{cig:ring,name,ring,sample:extractCertificateSample(normalized),alleles},filled:markers.filter(m=>alleles[m].some(Boolean)).length};
 }
