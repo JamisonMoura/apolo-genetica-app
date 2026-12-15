@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {plan,readHistory} from "../scripts/plan-historical-import.mjs";
 const marks=["Oa2","Oa7","Oa26","Oa35","UN5","UN7","UN10","UN13","UN14","UN15","UN19","UN21","UN30","UN34","UN38"];
-const record=(id,ring,sample)=>({id,ring,sample,alleles:Array.from({length:15},()=>["10","20"])});
+const record=(id,ring,sample)=>({id,ring,sample,verified:true,alleles:Array.from({length:15},()=>["10","20"])});
 const live=(r)=>({cig:"SYNTHETIC",data:{sample:r.sample,ring:r.ring,alleles:Object.fromEntries(marks.map((m,i)=>[m,r.alleles[i]])),review:{}}});
 test("strict suffix candidates never authorize writes",()=>{
  const r=record(1,"AAA 000123","A");r.alleles[14]=["65","-"];
@@ -58,4 +58,22 @@ test("historical ambiguity and other unresolved documentary warnings never enter
  assert.equal(p.counts.candidate_for_document_review,1);
  assert.equal(p.rows[0].historicalWarning,a.warning);
  assert.ok(p.rows.slice(0,2).every(r=>r.reasons.includes("historical_warning_requires_review")&&!r.writeAuthorized));
+});
+
+test("false, absent and string verification flags stay quarantined even with a valid ring and no warning",()=>{
+ const a={...record(1,"AAA 000123","A"),verified:false};
+ const b=record(2,"AAA 000124","B");delete b.verified;
+ const c={...record(3,"AAA 000125","C"),verified:"true"};
+ const d=record(4,"AAA 000126","D");
+ const p=plan([a,b,c,d],[]);
+ assert.equal(p.counts.quarantine,3);
+ assert.equal(p.counts.candidate_for_document_review,1);
+ assert.ok(p.rows.slice(0,3).every(r=>r.reasons.includes("historical_verification_not_confirmed")&&!r.writeAuthorized));
+ assert.equal(p.rows[3].writeAuthorized,false);
+});
+test("a bare six-digit suffix cannot enter the candidate queue",()=>{
+ const p=plan([record(1,"000123","A")],[]);
+ assert.equal(p.rows[0].status,"quarantine");
+ assert.ok(p.rows[0].reasons.includes("bare_suffix_not_full_identity"));
+ assert.equal(p.rows[0].writeAuthorized,false);
 });
