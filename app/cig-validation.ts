@@ -34,3 +34,12 @@ export function validateNewProfile(p:any, existing:any[]=[]):string|null {
  if(p.sourceRing!==undefined&&!sameFullRing(p.ring,p.sourceRing))return "Anilha completa do certificado divergente ou incompleta.";
  return null;
 }
+
+// Only a unique, explicitly identified page may supply alleles for a bird.
+export function selectVisualCertificate<T extends {ring:string;sample:string;filled:number;ambiguous?:boolean}>(pages:T[], ring:string):T {
+ const matches=pages.filter(p=>sameFullRing(p.ring,ring));
+ if(matches.length!==1 || matches[0].ambiguous) throw new Error("Nenhuma página única com anilha completa comprovada; separe o certificado e confira a identidade.");
+ const match=matches[0];
+ if(!match.sample.trim() || match.filled<1) throw new Error("Amostra ou alelos não reconhecidos na página correspondente. Confira o certificado original.");
+ return match;
+}
