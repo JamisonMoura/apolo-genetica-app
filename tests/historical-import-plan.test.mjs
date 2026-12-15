@@ -77,3 +77,40 @@ test("a bare six-digit suffix cannot enter the candidate queue",()=>{
  assert.ok(p.rows[0].reasons.includes("bare_suffix_not_full_identity"));
  assert.equal(p.rows[0].writeAuthorized,false);
 });
+
+test("homonyms across distinct samples require review, even with different rings",()=>{
+ const a={...record(1,"AAA 000123","A"),name:"Ave Única",current:"Ave Única"};
+ const b={...record(2,"BBB 000124","B"),name:"Outra Ave",current:" ave unica "};
+ const p=plan([a,b],[]);
+ assert.equal(p.counts.quarantine,2);
+ assert.ok(p.rows.every(r=>r.reasons.includes("historical_name_collision")&&!r.writeAuthorized));
+ assert.ok(p.rows[1].reasons.includes("historical_name_alias_requires_review"));
+});
+test("aliases without a collision still require documentary review",()=>{
+ const p=plan([{...record(1,"AAA 000123","A"),name:"Antigo",current:"Novo"}],[]);
+ assert.equal(p.rows[0].status,"quarantine");
+ assert.ok(p.rows[0].reasons.includes("historical_name_alias_requires_review"));
+});
+test("placeholder names are not identities; case and diacritics alone are not aliases",()=>{
+ const a={...record(1,"AAA 000123","A"),name:"Não informado",current:""};
+ const b={...record(2,"BBB 000124","B"),name:"NAO INFORMADO",current:""};
+ const c={...record(3,"CCC 000125","C"),name:"Águia",current:" aguia "};
+ const p=plan([a,b,c],[]);
+ assert.equal(p.counts.candidate_for_document_review,3);
+});
+test("same live name with a different sample is not permission to link or insert",()=>{
+ const a={...record(1,"AAA 000123","A"),name:"Ave Única"};
+ const db=live(record(2,"BBB 000124","B"));db.data.name="AVE UNICA";
+ const row=plan([a],[db]).rows[0];
+ assert.equal(row.status,"quarantine");
+ assert.ok(row.reasons.includes("live_name_collision"));
+ assert.equal(row.writeAuthorized,false);
+});
+test("an existing sample with a different live name is still review only",()=>{
+ const a={...record(1,"AAA 000123","A"),name:"Antigo"};
+ const db=live(a);db.data.name="Novo";
+ const row=plan([a],[db]).rows[0];
+ assert.equal(row.status,"existing_review_only");
+ assert.ok(row.reasons.includes("live_name_difference"));
+ assert.equal(row.writeAuthorized,false);
+});
