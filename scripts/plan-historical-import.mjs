@@ -32,7 +32,10 @@ export function plan(records, snapshot) {
     if(r.warning!=null&&(typeof r.warning!=="string"||r.warning.trim()))reasons.push("historical_warning_requires_review");
     if((historicalSamples.get(s)||[]).length>1)reasons.push("duplicate_sample");
     if((historicalDigits.get(d)||[]).length>1||(historicalRings.get(full)||[]).length>1)reasons.push("historical_ring_collision");
+    // A historical flag is not fresh evidence, but its absence or rejection must block even the candidate queue.
+    if(r.verified!==true)reasons.push("historical_verification_not_confirmed");
     if(!st)reasons.push("no_literal_six_digit_suffix");
+    if(/^\d{6}$/.test(full))reasons.push("bare_suffix_not_full_identity");
     if(!Array.isArray(r.alleles)||r.alleles.length!==15||!r.alleles.every(pairValid))reasons.push("invalid_marker_structure");
     const incomplete=markers.filter((m,i)=>!numeric(r.alleles?.[i]));
     if(matches.length>1)reasons.push("multiple_live_sample_matches");
