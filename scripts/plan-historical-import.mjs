@@ -17,10 +17,13 @@ export function plan(records, snapshot) {
   const digits=r=>r.replace(/\D/g,"").slice(-6);
   const sample=s=>typeof s==="string"?s.trim().toUpperCase():"";
   const ring=r=>r.trim().replace(/\s+/g," ").toUpperCase();
+  // Names are documentary leads only; homonyms and aliases never establish identity.
+  const name=v=>{if(typeof v!=="string")return "";const n=v.normalize("NFD").replace(/\p{M}/gu,"").trim().replace(/\s+/g," ").toUpperCase();return ["","-","?","NAO INFORMADO","NAO INFORMADA","SEM NOME","DESCONHECIDO","DESCONHECIDA"].includes(n)?"":n;};
+  const names=r=>[...new Set([name(r.name),name(r.current)].filter(Boolean))];
   const add=(map,key,value)=>{if(key)map.set(key,[...(map.get(key)||[]),value]);};
-  const historicalSamples=new Map(), historicalDigits=new Map(), historicalRings=new Map(), liveSamples=new Map(),liveDigits=new Map(),liveRings=new Map();
-  for(const r of records){add(historicalSamples,sample(r.sample),r);add(historicalDigits,digits(r.ring),r);add(historicalRings,ring(r.ring),r);}
-  for(const r of snapshot){add(liveSamples,sample(r.data.sample),r);add(liveDigits,digits(r.data.ring),r);add(liveRings,ring(r.data.ring),r);}
+  const historicalSamples=new Map(), historicalDigits=new Map(), historicalRings=new Map(), liveSamples=new Map(),liveDigits=new Map(),liveRings=new Map(),historicalNames=new Map(),liveNames=new Map();
+  for(const r of records){add(historicalSamples,sample(r.sample),r);add(historicalDigits,digits(r.ring),r);add(historicalRings,ring(r.ring),r);for(const n of names(r))add(historicalNames,n,r);}
+  for(const r of snapshot){add(liveSamples,sample(r.data.sample),r);add(liveDigits,digits(r.data.ring),r);add(liveRings,ring(r.data.ring),r);add(liveNames,name(r.data.name),r);}
   const pairValid=p=>Array.isArray(p)&&p.length===2&&p.every(a=>typeof a==="string"&&(/^\d{1,3}$/.test(a)&&Number(a)>0||["-","?",""].includes(a)));
   const numeric=p=>pairValid(p)&&p.every(a=>/^\d{1,3}$/.test(a));
   const norm=p=>Array.isArray(p)?p.map(a=>a===""?"-":a).sort():null;
@@ -28,6 +31,10 @@ export function plan(records, snapshot) {
     const s=sample(r.sample),d=digits(r.ring),st=strict(r.ring),full=ring(r.ring);
     const matches=liveSamples.get(s)||[];
     const reasons=[];
+    const knownNames=names(r);
+    if(name(r.name)&&name(r.current)&&name(r.name)!==name(r.current))reasons.push("historical_name_alias_requires_review");
+    if(knownNames.some(n=>(historicalNames.get(n)||[]).some(x=>sample(x.sample)!==s)))reasons.push("historical_name_collision");
+    if(knownNames.some(n=>(liveNames.get(n)||[]).some(x=>sample(x.data.sample)!==s)))reasons.push("live_name_collision");
     // Historical warnings are unresolved evidence, never permission to link an identity.
     if(r.warning!=null&&(typeof r.warning!=="string"||r.warning.trim()))reasons.push("historical_warning_requires_review");
     if((historicalSamples.get(s)||[]).length>1)reasons.push("duplicate_sample");
@@ -47,6 +54,8 @@ export function plan(records, snapshot) {
       if(differences.length||!a||Object.keys(a).length!==15)reasons.push("live_allele_difference");
       if(ring(matches[0].data.ring)!==full)reasons.push("live_full_ring_difference");
       if(!matches[0].data.review)reasons.push("live_review_missing");
+      const liveName=name(matches[0].data.name);
+      if(liveName&&knownNames.length&&!knownNames.includes(liveName))reasons.push("live_name_difference");
     }
     const status=matches.length===1?"existing_review_only":matches.length>1||reasons.length?"quarantine":"candidate_for_document_review";
     return {id:r.id,sample:r.sample,ring:r.ring,sourceFile:r.file??null,sourcePage:r.page??null,historicalWarning:typeof r.warning==="string"?r.warning:null,status,reasons,incomplete,differences,liveCig:matches.length===1?matches[0].cig:null,writeAuthorized:false};
