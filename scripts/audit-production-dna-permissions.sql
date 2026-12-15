@@ -10,16 +10,16 @@ WITH t AS (
   UNION ALL
   SELECT 'rls_enabled', COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid=t.oid),false) FROM t
   UNION ALL
-  SELECT 'rls_forced_or_no_api_role_owns_table', COALESCE((SELECT c.relforcerowsecurity OR NOT EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role') AND pg_has_role(r.oid,c.relowner,'MEMBER')) FROM pg_class c WHERE c.oid=t.oid),false) FROM t
+  SELECT 'no_api_role_owns_table', COALESCE((SELECT NOT EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role') AND pg_has_role(r.oid,c.relowner,'MEMBER')) FROM pg_class c WHERE c.oid=t.oid),false) FROM t
   UNION ALL
   SELECT role_name || '_no_direct_' || lower(privilege),
          COALESCE(NOT has_table_privilege(role_name,oid,privilege),false)
-  FROM t CROSS JOIN (VALUES ('anon'),('authenticated'),('service_role'),('service_role')) AS roles(role_name)
+  FROM t CROSS JOIN (VALUES ('anon'),('authenticated'),('service_role')) AS roles(role_name)
   CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'),('TRIGGER'),('REFERENCES')) AS privileges(privilege)
   UNION ALL
   SELECT role_name || '_no_column_' || lower(privilege),
          COALESCE(NOT has_any_column_privilege(role_name,oid,privilege),false)
-  FROM t CROSS JOIN (VALUES ('anon'),('authenticated')) AS roles(role_name)
+  FROM t CROSS JOIN (VALUES ('anon'),('authenticated'),('service_role')) AS roles(role_name)
   CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('REFERENCES')) AS privileges(privilege)
 )
 SELECT check_name, passed, bool_and(passed) OVER () AS permissions_gate_passed
