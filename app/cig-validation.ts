@@ -43,3 +43,16 @@ export function selectVisualCertificate<T extends {ring:string;sample:string;fil
  if(!match.sample.trim() || match.filled<1) throw new Error("Amostra ou alelos não reconhecidos na página correspondente. Confira o certificado original.");
  return match;
 }
+
+// The historic Unigen layout prints the sample under a four-column header,
+// not immediately after "Nº da Amostra". Only recognize explicit layouts;
+// never derive a sample from the request number, date, barcode or ring.
+export function extractCertificateSample(raw:string):string {
+ const text=raw.replace(/\s+/g," ").trim();
+ const labels=[...text.matchAll(/\bN[ºo°]?\s*da\s*Amostra\b/gi)];
+ if(labels.length!==1)return "";
+ const after=text.slice((labels[0].index??0)+labels[0][0].length);
+ const table=after.match(/^\s*Cliente\s+Unigen\s+[A-Z0-9][A-Z0-9./-]*\s+\d{1,2}\/\d{1,2}\/\d{4}\s+([A-Z]{0,4}\d{4,12})(?=\s|$)/i);
+ const direct=after.match(/^\s*[:\-]?\s*([A-Z]{0,4}\d{4,12})(?=\s|$)/i);
+ return (table?.[1]??direct?.[1]??"").toUpperCase();
+}
