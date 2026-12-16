@@ -152,11 +152,25 @@ jobs:
                 await selectors.nth(1).selectOption('SYNTH-IMPORT');
                 await page.getByText('Compatibilidade mendeliana observada',{exact:true}).first().waitFor();
                 await page.getByRole('button',{name:'Banco de CIGs (2)'}).click();
-                page.once('dialog',dialog=>dialog.accept());
+                const denial=new Promise(resolve=>{
+                  page.once('dialog',async confirmation=>{
+                    page.once('dialog',async notice=>{const message=notice.message();await notice.accept();resolve(message)});
+                    await confirmation.accept();
+                  });
+                });
                 await page.locator('.table-row').filter({has:page.getByText('SYNTH-IMPORT',{exact:true})}).getByRole('button',{name:'Excluir'}).click();
-                await page.getByRole('button',{name:'Banco de CIGs (1)'}).waitFor();
+                assert.match(await denial,/Exclusão definitiva bloqueada/);
+                await page.getByRole('button',{name:'Banco de CIGs (2)'}).waitFor();
+                assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles')),afterImport);
                 await page.getByRole('button',{name:'Comparar paternidade'}).click();
+                await page.getByText('Compatibilidade mendeliana observada',{exact:true}).first().waitFor();
+                // Simulate a changed synthetic local snapshot from another tab; the actual delete API stays blocked.
+                const sibling=await context.newPage();
+                await sibling.goto(app.url);
+                await sibling.evaluate(()=>{const key='apolo-homologacao-v1:dna-profiles';const rows=JSON.parse(localStorage.getItem(key));localStorage.setItem(key,JSON.stringify(rows.filter(p=>p.cig!=='SYNTH-IMPORT')))});
+                await page.getByRole('button',{name:'Banco de CIGs (1)'}).waitFor();
                 await page.getByText('Resultado inconclusivo — nenhum locus informativo',{exact:true}).first().waitFor();
+                await sibling.close();
                 assert.deepEqual(external,[]);
                 await other.close();await context.close();
                 console.log('PASS '+label+': real preview, save, reload, independent context, no production traffic');
