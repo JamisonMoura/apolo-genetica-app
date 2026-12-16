@@ -125,6 +125,24 @@ jobs:
                 const second=await other.newPage();
                 await enter(second);
                 await second.getByRole('button',{name:'Banco de CIGs (0)'}).waitFor();
+                // Import real-shaped synthetic JSON without contacting production.
+                const imported={...saved[0],cig:'SYNTH-IMPORT',name:'Ave importada sintética',ring:'SP 3.0 AAA 000124',sample:'SYNTH-IMPORT-SAMPLE'};
+                const input=page.getByLabel('Importar banco de homologação',{exact:true});
+                const upload=async data=>input.setInputFiles({name:'test-bank.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+                await upload([imported]);
+                await page.getByRole('button',{name:'Banco de CIGs (2)'}).waitFor();
+                await page.getByText('SYNTH-IMPORT',{exact:true}).waitFor();
+                const afterImport=await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles'));
+                assert.equal(JSON.parse(afterImport).length,2);
+                await upload([imported]);
+                await page.getByText(/0 perfis importados; 1 já cadastrados preservados/).waitFor();
+                assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles')),afterImport);
+                await upload([{...imported,cig:'SYNTH-INVALID',alleles:{...imported.alleles,Oa2:['0','122']}}]);
+                await page.getByText(/Alelos inválidos: SYNTH-INVALID/).waitFor();
+                assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles')),afterImport);
+                await enter(page);
+                await page.getByRole('button',{name:'Banco de CIGs (2)'}).waitFor();
+                assert.deepEqual(external,[]);
                 await other.close();await context.close();
                 console.log('PASS '+label+': real preview, save, reload, independent context, no production traffic');
               } finally { await browser.close(); }
