@@ -1,0 +1,178 @@
+name: Actor authorization and audit fixture (synthetic only)
+on:
+  push:
+    branches: ['homologacao/cig-validacao']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actor-audit-fixture:
+    if: github.ref == 'refs/heads/homologacao/cig-validacao'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture_admin
+          POSTGRES_PASSWORD: synthetic-ci-only
+          POSTGRES_DB: apolo_actor_fixture
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d apolo_actor_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Test a candidate actor gate and transaction-bound audit
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -U fixture_admin -d apolo_actor_fixture -v ON_ERROR_STOP=1 <<'SQL'
+          -- Synthetic test only: no production schema, network, or credentials.
+          -- The fixture simulates gateway-verified identities with a session GUC.
+          -- It does NOT test actual Supabase JWT verification or authorize production changes.
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE SCHEMA auth;
+          CREATE SCHEMA private;
+          REVOKE ALL ON SCHEMA private FROM PUBLIC;
+          CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE
+          SET search_path = '' AS $$
+            SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+          $$;
+          REVOKE ALL ON FUNCTION auth.uid() FROM PUBLIC;
+          GRANT USAGE ON SCHEMA auth, private TO authenticated;
+          GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
+          CREATE TABLE private.approved_actor(id uuid PRIMARY KEY);
+          INSERT INTO private.approved_actor VALUES ('00000000-0000-0000-0000-000000000001');
+          CREATE FUNCTION private.approved() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+          SET search_path = '' AS $$
+            SELECT EXISTS (SELECT 1 FROM private.approved_actor WHERE id = auth.uid())
+          $$;
+          REVOKE ALL ON FUNCTION private.approved() FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION private.approved() TO authenticated;
+          CREATE TABLE public.fixture_profile(id integer PRIMARY KEY, data text NOT NULL);
+          CREATE TABLE public.fixture_audit(
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            actor uuid NOT NULL, action text NOT NULL, old_data jsonb, new_data jsonb
+          );
+          ALTER TABLE public.fixture_profile ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE public.fixture_audit ENABLE ROW LEVEL SECURITY;
+          REVOKE ALL ON public.fixture_profile, public.fixture_audit FROM PUBLIC, anon, authenticated;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON public.fixture_profile TO authenticated;
+          GRANT SELECT ON public.fixture_audit TO authenticated;
+          CREATE POLICY approved_profile ON public.fixture_profile TO authenticated
+            USING ((SELECT private.approved())) WITH CHECK ((SELECT private.approved()));
+          CREATE POLICY approved_audit_read ON public.fixture_audit FOR SELECT TO authenticated
+            USING ((SELECT private.approved()));
+          CREATE FUNCTION private.record_profile() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+          SET search_path = '' AS $$
+          BEGIN
+            IF NOT private.approved() THEN RAISE EXCEPTION 'unapproved actor' USING ERRCODE='42501'; END IF;
+            INSERT INTO public.fixture_audit(actor,action,old_data,new_data)
+            VALUES (auth.uid(), TG_OP,
+              CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) END,
+              CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END);
+            RETURN NULL;
+          END $$;
+          REVOKE ALL ON FUNCTION private.record_profile() FROM PUBLIC, anon, authenticated;
+          CREATE TRIGGER profile_audit AFTER INSERT OR UPDATE OR DELETE ON public.fixture_profile
+            FOR EACH ROW EXECUTE FUNCTION private.record_profile();
+          -- Approved actor: CRUD and genuine transaction-bound evidence.
+          SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+          SET ROLE authenticated;
+          INSERT INTO public.fixture_profile VALUES (1,'original');
+          UPDATE public.fixture_profile SET data='changed' WHERE id=1;
+          INSERT INTO public.fixture_profile VALUES (2,'temporary');
+          DELETE FROM public.fixture_profile WHERE id=2;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM public.fixture_audit) <> 4 THEN RAISE EXCEPTION 'audit count mismatch'; END IF;
+            IF NOT EXISTS (SELECT 1 FROM public.fixture_audit WHERE action='UPDATE'
+              AND actor='00000000-0000-0000-0000-000000000001'
+              AND old_data->>'data'='original' AND new_data->>'data'='changed') THEN
+              RAISE EXCEPTION 'missing before/after audit';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM public.fixture_audit WHERE action='DELETE'
+              AND old_data->>'data'='temporary' AND new_data IS NULL) THEN
+              RAISE EXCEPTION 'missing delete audit';
+            END IF;
+            BEGIN
+              INSERT INTO public.fixture_audit(actor,action) VALUES (auth.uid(),'FORGED');
+              RAISE EXCEPTION 'direct audit insertion permitted';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+            BEGIN
+              UPDATE public.fixture_audit SET action='FORGED';
+              RAISE EXCEPTION 'direct audit edit permitted';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+            BEGIN
+              DELETE FROM public.fixture_audit;
+              RAISE EXCEPTION 'direct audit deletion permitted';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+            BEGIN
+              TRUNCATE public.fixture_audit;
+              RAISE EXCEPTION 'direct audit truncate permitted';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+            BEGIN
+              INSERT INTO private.approved_actor VALUES ('00000000-0000-0000-0000-000000000002');
+              RAISE EXCEPTION 'self authorization permitted';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+          END $$;
+          BEGIN;
+          UPDATE public.fixture_profile SET data='rolled back' WHERE id=1;
+          ROLLBACK;
+          DO $$
+          BEGIN
+            IF (SELECT data FROM public.fixture_profile WHERE id=1) IS DISTINCT FROM 'changed'
+              OR (SELECT count(*) FROM public.fixture_audit) <> 4 THEN
+              RAISE EXCEPTION 'rollback did not preserve profile and audit';
+            END IF;
+          END $$;
+          RESET ROLE;
+          -- A second authenticated identity and missing identity are denied by RLS.
+          DO $$
+          DECLARE principal text; n integer;
+          BEGIN
+            FOREACH principal IN ARRAY ARRAY['00000000-0000-0000-0000-000000000002',''] LOOP
+              PERFORM set_config('request.jwt.claim.sub',principal,true);
+              SET LOCAL ROLE authenticated;
+              IF (SELECT count(*) FROM public.fixture_profile) <> 0 OR
+                 (SELECT count(*) FROM public.fixture_audit) <> 0 THEN RAISE EXCEPTION 'unauthorized read'; END IF;
+              UPDATE public.fixture_profile SET data='unauthorized';
+              GET DIAGNOSTICS n=ROW_COUNT;
+              IF n<>0 THEN RAISE EXCEPTION 'unauthorized update'; END IF;
+              DELETE FROM public.fixture_profile;
+              GET DIAGNOSTICS n=ROW_COUNT;
+              IF n<>0 THEN RAISE EXCEPTION 'unauthorized delete'; END IF;
+              BEGIN
+                INSERT INTO public.fixture_profile VALUES (3,'unauthorized');
+                RAISE EXCEPTION 'unauthorized insert';
+              EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+              RESET ROLE;
+            END LOOP;
+          END $$;
+          SET ROLE anon;
+          DO $$
+          BEGIN
+            BEGIN
+              PERFORM count(*) FROM public.fixture_profile;
+              RAISE EXCEPTION 'anonymous read permitted';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+            BEGIN
+              INSERT INTO public.fixture_profile VALUES (3,'anonymous');
+              RAISE EXCEPTION 'anonymous insert permitted';
+            EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+          END $$;
+          RESET ROLE;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM public.fixture_profile) <> 1 OR
+               (SELECT data FROM public.fixture_profile WHERE id=1) IS DISTINCT FROM 'changed' OR
+               (SELECT count(*) FROM public.fixture_audit) <> 4 THEN
+              RAISE EXCEPTION 'unauthorized change affected fixture';
+            END IF;
+          END $$;
+          SQL
+          echo 'Synthetic actor authorization and audit checks completed.'
