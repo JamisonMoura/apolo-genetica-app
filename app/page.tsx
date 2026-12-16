@@ -134,7 +134,7 @@ type DNAProfile={sourceRing?:string;review?:Record<string,{snapshot:string;statu
 const emptyDNA=()=>Object.fromEntries(dnaMarkers.map(m=>[m,["",""]])) as DNAAlleles;
 function ParentageDNA(){
  const [profiles,setProfiles]=useState<DNAProfile[]>([]),[tab,setTab]=useState<"compare"|"bank">("compare"),[mode,setMode]=useState<"duo"|"trio">("duo");
- const [child,setChild]=useState<DNAAlleles>(emptyDNA),[father,setFather]=useState<DNAAlleles>(emptyDNA),[mother,setMother]=useState<DNAAlleles>(emptyDNA),[childCig,setChildCig]=useState(""),[fatherCig,setFatherCig]=useState(""),[motherCig,setMotherCig]=useState("");
+ const [manualChild,setChild]=useState<DNAAlleles>(emptyDNA),[manualFather,setFather]=useState<DNAAlleles>(emptyDNA),[manualMother,setMother]=useState<DNAAlleles>(emptyDNA),[childCig,setChildCig]=useState(""),[fatherCig,setFatherCig]=useState(""),[motherCig,setMotherCig]=useState("");
  const [form,setForm]=useState<DNAProfile>({cig:"",name:"",ring:"",sample:"",lab:"Nova Unigen",notes:"",alleles:emptyDNA(),updatedAt:""}),[editing,setEditing]=useState("");
  const [pdfBusy,setPdfBusy]=useState(false),[pdfError,setPdfError]=useState(""),[profilesError,setProfilesError]=useState("");
  const [previewImportMessage,setPreviewImportMessage]=useState("");
@@ -155,7 +155,10 @@ function ParentageDNA(){
    const stored=localStorage.getItem("apolo-homologacao-v1:dna-profiles");
    const current:DNAProfile[]=stored===null?[]:JSON.parse(stored);
    if(!Array.isArray(current))throw new Error("Banco local inválido; importação interrompida.");
-   const registered=new Set(current.map(p=>p.cig.trim().toLowerCase()));
+   const identity=(v:unknown)=>typeof v==="string"?v.trim().toUpperCase():"";
+   const registered=new Map(current.map(p=>[p.cig.trim().toLowerCase(),p]));
+   if(registered.size!==current.length)throw new Error("CIGs duplicados no banco local; revisão necessária.");
+   for(const p of incoming){const q=registered.get(p.cig.trim().toLowerCase());if(q&&(!["name","ring","sample","sourceRing"].every(k=>identity((p as any)[k])===identity((q as any)[k]))||dnaMarkers.some(m=>JSON.stringify(p.alleles[m])!==JSON.stringify(q.alleles?.[m]))))throw new Error("Conflito de CIG "+p.cig+": arquivo não importado; confira os certificados.");}
    const added=incoming.filter(p=>!registered.has(p.cig.trim().toLowerCase()));
    const next=[...current,...added];
    localStorage.setItem("apolo-homologacao-v1:dna-profiles",JSON.stringify(next));
@@ -167,6 +170,9 @@ function ParentageDNA(){
  useEffect(()=>{appFetch("/api/dna-profiles",{headers:apiHeaders()}).then(async r=>{if(!r.ok)throw new Error("Banco molecular indisponível. Recarregue antes de comparar ou gravar.");return r.json()}).then(d=>{setProfiles(d.profiles||[]);setProfilesError("")}).catch(()=>setProfilesError("Banco molecular indisponível. Recarregue antes de comparar ou gravar."))},[]);
  const setA=(who:"child"|"father"|"mother",m:string,i:number,v:string)=>{const setter=who==="child"?setChild:who==="father"?setFather:setMother;setter(old=>({...old,[m]:old[m].map((x,j)=>j===i?v.trim():x) as [string,string]}))};
  const load=(cig:string,setter:(a:DNAAlleles)=>void)=>{const p=profiles.find(x=>x.cig.toLowerCase()===cig.toLowerCase());setter(p?reviewedAlleles(p,profiles) as DNAAlleles:emptyDNA())};
+ // Selected profiles are recalculated against the current bank, never a stale snapshot.
+ const selectedAlleles=(cig:string,manual:DNAAlleles):DNAAlleles=>{if(!cig)return manual;if(profilesError)return emptyDNA();const p=profiles.find(x=>x.cig.toLowerCase()===cig.toLowerCase());return p?reviewedAlleles(p,profiles) as DNAAlleles:emptyDNA()};
+ const child=selectedAlleles(childCig,manualChild),father=selectedAlleles(fatherCig,manualFather),mother=selectedAlleles(motherCig,manualMother);
  const rows=dnaMarkers.map(m=>{const status=compareLocus(child[m],father[m],mode==="trio"?mother[m]:undefined);return {m,status,ok:status==="compatible"?true:status==="incompatible"?false:null}}),tested=rows.filter(r=>r.status!=="inconclusive"),fails=rows.filter(r=>r.status==="incompatible").length,inconclusive=rows.filter(r=>r.status==="inconclusive").length;
  const verdict=!tested.length?"Resultado inconclusivo — nenhum locus informativo":fails===0?(inconclusive?`Resultado parcial — ${inconclusive} locus inconclusivo(s)`:"Compatibilidade mendeliana observada"):fails===1?"Uma incompatibilidade observada — não concluir exclusão isoladamente":fails===2?"Duas incompatibilidades observadas — revisar perfis e laudos":"Três ou mais incompatibilidades — padrão compatível com exclusão genética";
  const save=async()=>{if(!form.cig.trim()||!form.name.trim()){alert("Informe pelo menos CIG e nome da ave.");return}const profile={...form,cig:form.cig.trim(),name:form.name.trim(),ring:form.ring.trim(),updatedAt:new Date().toISOString()};const error=validateNewProfile(profile,profiles);if(error){alert(error);return}const r=await appFetch("/api/dna-profiles",{method:"PUT",headers:apiHeaders(),body:JSON.stringify(profile)});if(!r.ok){const d=await r.json().catch(()=>({}));alert(d.error||"Não foi possível salvar o perfil DNA.");return}setProfiles(v=>[...v.filter(x=>x.cig!==editing&&x.cig.toLowerCase()!==profile.cig.toLowerCase()),profile].sort((a,b)=>a.name.localeCompare(b.name,"pt-BR")));setForm({cig:"",name:"",ring:"",sample:"",lab:"Nova Unigen",notes:"",alleles:emptyDNA(),updatedAt:""});setEditing("")};
