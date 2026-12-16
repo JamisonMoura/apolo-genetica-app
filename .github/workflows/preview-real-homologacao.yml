@@ -137,11 +137,26 @@ jobs:
                 await upload([imported]);
                 await page.getByText(/0 perfis importados; 1 já cadastrados preservados/).waitFor();
                 assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles')),afterImport);
+                // A conflicting existing CIG aborts the entire batch before local storage changes.
+                await upload([{...imported,alleles:{...imported.alleles,Oa2:['121','122']}},{...imported,cig:'SYNTH-NEW',ring:'SP 3.0 AAA 000125',sample:'SYNTH-NEW-SAMPLE'}]);
+                await page.getByText(/Conflito de CIG SYNTH-IMPORT/).waitFor();
+                assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles')),afterImport);
                 await upload([{...imported,cig:'SYNTH-INVALID',alleles:{...imported.alleles,Oa2:['0','122']}}]);
                 await page.getByText(/Alelos inválidos: SYNTH-INVALID/).waitFor();
                 assert.equal(await page.evaluate(()=>localStorage.getItem('apolo-homologacao-v1:dna-profiles')),afterImport);
                 await enter(page);
                 await page.getByRole('button',{name:'Banco de CIGs (2)'}).waitFor();
+                await page.getByRole('button',{name:'Comparar paternidade'}).click();
+                const selectors=page.locator('.dna-parentage select');
+                await selectors.nth(0).selectOption('SYNTH-PREVIEW');
+                await selectors.nth(1).selectOption('SYNTH-IMPORT');
+                await page.getByText('Compatibilidade mendeliana observada',{exact:true}).first().waitFor();
+                await page.getByRole('button',{name:'Banco de CIGs (2)'}).click();
+                page.once('dialog',dialog=>dialog.accept());
+                await page.locator('.table-row').filter({has:page.getByText('SYNTH-IMPORT',{exact:true})}).getByRole('button',{name:'Excluir'}).click();
+                await page.getByRole('button',{name:'Banco de CIGs (1)'}).waitFor();
+                await page.getByRole('button',{name:'Comparar paternidade'}).click();
+                await page.getByText('Resultado inconclusivo — nenhum locus informativo',{exact:true}).first().waitFor();
                 assert.deepEqual(external,[]);
                 await other.close();await context.close();
                 console.log('PASS '+label+': real preview, save, reload, independent context, no production traffic');
