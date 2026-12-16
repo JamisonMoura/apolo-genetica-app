@@ -1,0 +1,121 @@
+name: Public table privilege candidate (synthetic only)
+on:
+  push:
+    branches: ['homologacao/cig-validacao']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-grants-fixture:
+    if: github.ref == 'refs/heads/homologacao/cig-validacao'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture_admin
+          POSTGRES_PASSWORD: synthetic-ci-only
+          POSTGRES_DB: apolo_grants_fixture
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d apolo_grants_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Test conservative grant revocations and retained CRUD
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -U fixture_admin -d apolo_grants_fixture -v ON_ERROR_STOP=1 <<'SQL'
+          -- No remote database, user data, or credentials. Generic synthetic tables.
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN BYPASSRLS;
+          DO $$
+          DECLARE t text;
+          BEGIN
+            FOR t IN SELECT 'fixture_' || i FROM generate_series(1,5) i LOOP
+              EXECUTE format('CREATE TABLE public.%I (id integer PRIMARY KEY, data text NOT NULL)',t);
+              EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',t);
+              EXECUTE format('CREATE POLICY auth_crud ON public.%I TO authenticated USING (true) WITH CHECK (true)',t);
+              EXECUTE format('GRANT ALL ON public.%I TO PUBLIC, anon, authenticated, service_role',t);
+              EXECUTE format('GRANT SELECT(data), UPDATE(data), REFERENCES(id) ON public.%I TO anon',t);
+              EXECUTE format('GRANT REFERENCES(id) ON public.%I TO authenticated, service_role',t);
+              EXECUTE format('INSERT INTO public.%I VALUES (1,''original'')',t);
+            END LOOP;
+          END $$;
+          -- Candidate narrowly removes anonymous privileges and administrative grants.
+          -- It intentionally retains authenticated CRUD, so this is NOT the DNA write gate.
+          -- RESTRICT, not CASCADE. Any residual inherited grants abort the transaction.
+          BEGIN;
+          DO $$
+          DECLARE t record; r text; p text;
+          BEGIN
+            FOR t IN SELECT c.oid,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND c.relkind='r' AND c.relname ~ '^fixture_[1-5]$'
+              ORDER BY c.relname LOOP
+              EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE',t.relname);
+              EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon RESTRICT',t.relname);
+              EXECUTE format('REVOKE TRUNCATE, TRIGGER, REFERENCES ON TABLE public.%I FROM authenticated, service_role RESTRICT',t.relname);
+              FOREACH p IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES'] LOOP
+                IF has_table_privilege('anon',t.oid,p) THEN RAISE EXCEPTION 'Residual anonymous grant: %',p; END IF;
+              END LOOP;
+              FOREACH p IN ARRAY ARRAY['SELECT','INSERT','UPDATE','REFERENCES'] LOOP
+                IF has_any_column_privilege('anon',t.oid,p) THEN RAISE EXCEPTION 'Residual anonymous column grant: %',p; END IF;
+              END LOOP;
+              FOREACH r IN ARRAY ARRAY['authenticated','service_role'] LOOP
+                FOREACH p IN ARRAY ARRAY['TRUNCATE','TRIGGER','REFERENCES'] LOOP
+                  IF has_table_privilege(r,t.oid,p) THEN RAISE EXCEPTION 'Residual admin grant: % %',r,p; END IF;
+                END LOOP;
+                IF has_any_column_privilege(r,t.oid,'REFERENCES') THEN RAISE EXCEPTION 'Residual column reference grant'; END IF;
+                FOREACH p IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE'] LOOP
+                  IF NOT has_table_privilege(r,t.oid,p) THEN RAISE EXCEPTION 'Unexpected loss of CRUD: % %',r,p; END IF;
+                END LOOP;
+              END LOOP;
+            END LOOP;
+          END $$;
+          COMMIT;
+          -- Exercise actual SQL authorization, then verify data is unchanged.
+          DO $$
+          DECLARE i integer; t text; stmt text; r text; n integer;
+          BEGIN
+            FOR i IN 1..5 LOOP
+              t := 'fixture_' || i;
+              FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+                EXECUTE format('SET LOCAL ROLE %I',r);
+                BEGIN
+                  EXECUTE format('TRUNCATE public.%I',t);
+                  RAISE EXCEPTION 'TRUNCATE was permitted';
+                EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+                IF r='anon' THEN
+                  FOREACH stmt IN ARRAY ARRAY[
+                    format('SELECT * FROM public.%I',t),
+                    format('INSERT INTO public.%I VALUES (2,''x'')',t),
+                    format('UPDATE public.%I SET data=''x'' WHERE id=1',t),
+                    format('DELETE FROM public.%I WHERE id=1',t)
+                  ] LOOP
+                    BEGIN
+                      EXECUTE stmt;
+                      RAISE EXCEPTION 'Anonymous operation was permitted';
+                    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+                  END LOOP;
+                ELSE
+                  EXECUTE format('INSERT INTO public.%I VALUES (2,''new'')',t);
+                  EXECUTE format('UPDATE public.%I SET data=''changed'' WHERE id=2',t);
+                  EXECUTE format('SELECT count(*) FROM public.%I WHERE id=2 AND data=''changed''',t) INTO n;
+                  IF n<>1 THEN RAISE EXCEPTION 'CRUD readback mismatch'; END IF;
+                  EXECUTE format('DELETE FROM public.%I WHERE id=2',t);
+                END IF;
+                EXECUTE 'RESET ROLE';
+              END LOOP;
+              EXECUTE format('SELECT count(*) FROM public.%I WHERE id=1 AND data=''original''',t) INTO n;
+              IF n<>1 THEN RAISE EXCEPTION 'Fixture data changed'; END IF;
+              EXECUTE format('SELECT count(*) FROM public.%I',t) INTO n;
+              IF n<>1 THEN RAISE EXCEPTION 'Unexpected fixture count'; END IF;
+            END LOOP;
+          END $$;
+          SQL
+          echo 'Synthetic grants checks completed. No production database accessed.'
