@@ -59,15 +59,15 @@ jobs:
               ORDER BY c.relname LOOP
               EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE',t.relname);
               EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon RESTRICT',t.relname);
-              EXECUTE format('REVOKE TRUNCATE, TRIGGER, REFERENCES ON TABLE public.%I FROM authenticated, service_role RESTRICT',t.relname);
-              FOREACH p IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES'] LOOP
+              EXECUTE format('REVOKE TRUNCATE, TRIGGER, REFERENCES, MAINTAIN ON TABLE public.%I FROM authenticated, service_role RESTRICT',t.relname);
+              FOREACH p IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','REFERENCES','MAINTAIN'] LOOP
                 IF has_table_privilege('anon',t.oid,p) THEN RAISE EXCEPTION 'Residual anonymous grant: %',p; END IF;
               END LOOP;
               FOREACH p IN ARRAY ARRAY['SELECT','INSERT','UPDATE','REFERENCES'] LOOP
                 IF has_any_column_privilege('anon',t.oid,p) THEN RAISE EXCEPTION 'Residual anonymous column grant: %',p; END IF;
               END LOOP;
               FOREACH r IN ARRAY ARRAY['authenticated','service_role'] LOOP
-                FOREACH p IN ARRAY ARRAY['TRUNCATE','TRIGGER','REFERENCES'] LOOP
+                FOREACH p IN ARRAY ARRAY['TRUNCATE','TRIGGER','REFERENCES','MAINTAIN'] LOOP
                   IF has_table_privilege(r,t.oid,p) THEN RAISE EXCEPTION 'Residual admin grant: % %',r,p; END IF;
                 END LOOP;
                 IF has_any_column_privilege(r,t.oid,'REFERENCES') THEN RAISE EXCEPTION 'Residual column reference grant'; END IF;
