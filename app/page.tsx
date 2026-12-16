@@ -149,7 +149,7 @@ function ParentageDNA(){
    const incoming=parsed.map((v:any)=>{
     if(!v||typeof v.cig!=="string"||!v.cig.trim()||typeof v.name!=="string"||!v.name.trim()||typeof v.ring!=="string"||!v.ring.trim()||!v.alleles||Object.keys(v.alleles).length!==15)throw new Error("Perfil inválido no arquivo.");
     const k=v.cig.trim().toLowerCase();if(keys.has(k))throw new Error("CIG duplicado no arquivo: "+v.cig);keys.add(k);
-    for(const m of dnaMarkers){const a=v.alleles[m];if(!Array.isArray(a)||a.length!==2||a.some((x:unknown)=>typeof x!=="string"||(x!==""&&!/^\\d{1,3}$/.test(x))))throw new Error("Alelos inválidos: "+v.cig+" / "+m);}
+    for(const m of dnaMarkers){const a=v.alleles[m];if(!Array.isArray(a)||a.length!==2||a.some((x:unknown)=>typeof x!=="string"||(x!==""&&(!/^\d{1,3}$/.test(x)||Number(x)<=0))))throw new Error("Alelos inválidos: "+v.cig+" / "+m);}
     return v as DNAProfile;
    });
    const stored=localStorage.getItem("apolo-homologacao-v1:dna-profiles");
