@@ -72,7 +72,8 @@ export function compareEvidenceLocus(c:unknown,f:unknown,m?:unknown){
  const possible=(p:string[],a:string)=>a===""||known(p,a)||p.includes("");
  if(!mo){
   if(ch.every(Boolean)&&!ch.some(a=>possible(fa,a)))return "incompatible" as const;
-  return ch.every(Boolean)&&ch.some(a=>known(fa,a))?"compatible" as const:"inconclusive" as const;
+  // In a duo, an observed shared allele is direct evidence of sharing even if the second allele is absent.
+  return ch.some(a=>Boolean(a)&&known(fa,a))?"compatible" as const:"inconclusive" as const;
  }
  const feasible=(x:string,y:string)=>possible(fa,x)&&possible(mo,y);
  if(!feasible(ch[0],ch[1])&&!feasible(ch[1],ch[0]))return "incompatible" as const;
