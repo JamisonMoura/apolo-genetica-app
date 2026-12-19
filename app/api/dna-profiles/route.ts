@@ -9,10 +9,10 @@ function isolatedRequest(){
 }
 function isolationDenied(){return Response.json({error:"Homologação isolada: acesso ao banco de produção bloqueado."},{status:403,headers:{"Cache-Control":"no-store"}})}
 function h(r:Request){return{apikey:SUPABASE_KEY,Authorization:r.headers.get("authorization")||"","Content-Type":"application/json"}}
-async function readProfiles(r:Request){
+async function readTable(r:Request,table:"dna_profiles"|"dna_historical_profiles"){
  const profiles:unknown[]=[]; let offset=0;
  for(let page=0;page<1000;page++){
-  const res=await fetch(`${SUPABASE_URL}/rest/v1/dna_profiles?select=data&order=cig.asc&offset=${offset}&limit=500`,{headers:{...h(r),Prefer:"count=exact"},cache:"no-store"});
+  const res=await fetch(`${SUPABASE_URL}/rest/v1/${table}?select=data&order=cig.asc&offset=${offset}&limit=500`,{headers:{...h(r),Prefer:"count=exact"},cache:"no-store"});
   if(!res.ok)return {status:res.status,profiles:[]};
   const rows=await res.json() as {data:unknown}[];
   if(!Array.isArray(rows))return {status:502,profiles:[]};
@@ -22,6 +22,30 @@ async function readProfiles(r:Request){
   if(rows.length===0)return total===undefined?{status:200,profiles}:{status:502,profiles:[]};
  }
  return {status:502,profiles:[]};
+}
+
+// The historical archive is immutable to API clients; live profiles always take precedence.
+// Enrich missing documentary metadata only when the same CIG has identical molecular data.
+async function readProfiles(r:Request){
+ const [live,archive]=await Promise.all([readTable(r,"dna_profiles"),readTable(r,"dna_historical_profiles")]);
+ if(live.status!==200)return live;
+ if(archive.status!==200)return archive;
+ if(!archive.profiles.length)return {status:403,profiles:[]};
+ const merged=new Map<string,any>();
+ const key=(p:any)=>typeof p?.cig==="string"?p.cig.trim().toLowerCase():"";
+ for(const p of archive.profiles){const id=key(p);if(!id||merged.has(id))return {status:502,profiles:[]};merged.set(id,p);}
+ for(const raw of live.profiles){
+  const p=raw as any,id=key(p);if(!id)return {status:502,profiles:[]};
+  const historical=merged.get(id);
+  const same=historical&&Object.keys(historical.alleles||{}).length===15&&Object.keys(p.alleles||{}).length===15&&Object.keys(historical.alleles).every(m=>JSON.stringify(historical.alleles[m])===JSON.stringify(p.alleles[m]));
+  if(same){
+   const enriched={...historical,...p};
+   for(const field of ["sex","birthPrinted","sourceRing","sourceFile","page","historicalId","review"]){if(p[field]===undefined||p[field]===null||p[field]==="")enriched[field]=historical[field];}
+   if(!p.name||p.name==="Não informado")enriched.name=historical.name||p.name;
+   merged.set(id,enriched);
+  }else merged.set(id,p);
+ }
+ return {status:200,profiles:Array.from(merged.values())};
 }
 export async function GET(r:Request){
  if(isolatedRequest())return isolationDenied();
