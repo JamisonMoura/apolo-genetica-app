@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { locusLR,locusPE,estimateFrequencies,combinedPE,score } from '../app/parentage-statistics.ts';
+import { locusLR,locusPE,estimateFrequencies,combinedPE,score,sameBird,birthKey,ageAtBirthDays,knownSex,profileMatches,validProfileBank,formatProbability } from '../app/parentage-statistics.ts';
 import { markers } from '../app/cig-validation.ts';
 const s={dash:'homo',mutation:0,alternative:'unrelated'};
 const p={'1':.2,'2':.3,'3':.5};
@@ -58,4 +58,27 @@ test('exclusion mutation approximation preserves other indices, flags one or two
  const badMother=mk('bad',{Oa2:['3','3']});
  const bad=score(child,father(1),badMother,F,settings);
  assert.deepEqual(bad.fixedConflicts,['Oa2']);assert.equal(bad.pp,null);
+});
+
+test('identity and search distinguish full rings, certificates and birth dates',()=>{
+ const mk=(cig,ring,sample,birthPrinted,sex)=>({cig,name:'Ômega',ring,sample,birthPrinted,sex,alleles:Object.fromEntries(markers.map(m=>[m,['1','2']]))});
+ const a=mk('A','AAA SP 3.0 001417','S1','12/04/2018','Macho');
+ const b=mk('B','SP 3,0 AAA 001417','S2','2017-04-12','Fêmea');
+ const c=mk('C','SP 3.0 AAA 001418','S3','31/02/2017',null);
+ assert.equal(sameBird(a,b),true);assert.equal(sameBird(a,c),false);
+ assert.equal(sameBird(a,{...c,sample:'s1'}),true);assert.equal(sameBird(a,{...c,cig:' a '}),true);
+ assert.equal(birthKey('2017-04-12'),'20170412');assert.equal(birthKey('31/02/2017'),'');assert.equal(birthKey(null),'');
+ assert.equal(ageAtBirthDays(b,a),365);assert.equal(ageAtBirthDays(c,a),null);
+ assert.equal(knownSex(b),'mother');assert.equal(knownSex(c),null);
+ assert.ok(profileMatches(a,'omega'));assert.ok(profileMatches(a,'001417'));assert.ok(profileMatches(a,'s1'));assert.ok(!profileMatches(a,'beethoven'));
+ assert.equal(validProfileBank([a,b,c]),true);assert.equal(validProfileBank([a,{...b,cig:'a'}]),false);
+ assert.equal(validProfileBank({profiles:[a]}),false);assert.equal(validProfileBank([{...a,alleles:{}}]),false);
+});
+test('PE uses duo model when the fixed parent has no genotype and probabilities never falsely round to 100%',()=>{
+ const child={cig:'C',name:'C',ring:'C',alleles:{Oa2:['1','2'],Oa7:['1','2']}};
+ const candidate={cig:'F',name:'F',ring:'F',alleles:{Oa2:['3','3'],Oa7:['1','3']}};
+ const fixed={cig:'M',name:'M',ring:'M',alleles:{Oa2:['',''],Oa7:['2','2']}};
+ const r=score(child,candidate,fixed,{Oa2:p,Oa7:p},{...s,mutation:.001,mutationMethod:'exclusion'});
+ assert.equal(r.usedDuo,1);assert.equal(r.usedTrio,1);near(r.rows[0].pe,locusPE(p,false));near(r.rows[0].lr,.001/locusPE(p,false));near(r.rows[1].pe,locusPE(p,true));
+ assert.match(formatProbability(1,6),/^>/);assert.match(formatProbability(1e-12,4),/^</);assert.equal(formatProbability(0),'0%');assert.equal(formatProbability(null),'—');
 });
