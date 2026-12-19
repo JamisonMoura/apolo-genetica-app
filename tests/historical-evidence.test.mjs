@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {markers, profileStatus, validateNewProfile, evidenceAlleles, compareEvidenceLocus} from '../app/cig-validation.ts';
+import {markers, profileStatus, validateNewProfile, evidenceAlleles, compareEvidenceLocus, matchFullRingForLookup} from '../app/cig-validation.ts';
 const legacy=(ring='JCG SP 3.0 14/15 321')=>{
  const alleles=Object.fromEntries(markers.map(m=>[m,['15','20']]));
  return {cig:'synthetic-hist',name:'Synthetic',ring,sourceRing:ring,historicalId:999,sourceFile:'synthetic.pdf',sample:'SYN0001',alleles,review:Object.fromEntries(markers.map(m=>[m,{snapshot:JSON.stringify(alleles[m]),status:'confirmed'}]))};
@@ -25,4 +25,11 @@ test('unreviewed or flagged complete data is not used as evidence',()=>{
  p.review.UN38={snapshot:JSON.stringify(['65','130']),status:'inconclusive',reason:'disputed'};p.alleles.UN38=['65','130'];
  assert.deepEqual(evidenceAlleles(p,[p]).UN38,['','']);
  p.review={};assert.deepEqual(evidenceAlleles(p,[p]).UN38,['','']);
+});
+
+test('full ring lookup refuses same serial on another year and suffix alone',()=>{
+ assert.equal(matchFullRingForLookup('JCG SP 3,0 14/15 321','JCG SP 3.0 14/15 321'),true);
+ assert.equal(matchFullRingForLookup('JCG SP 3.0 14/15 321','JCG SP 3.0 15/16 321'),false);
+ assert.equal(matchFullRingForLookup('SP 3.0 AAA 000321','000321'),false);
+ assert.equal(matchFullRingForLookup('000321','000321'),false);
 });
