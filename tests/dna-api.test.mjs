@@ -10,6 +10,7 @@ test("DNA API rejects incomplete reviews, late-page collisions, upstream failure
  let reads=0,posts=0,deletes=0,readFailure=false,writeConflict=false;
  const mock=createServer(async(req,res)=>{
   const url=new URL(req.url,"http://localhost");
+  if(url.pathname==="/rest/v1/dna_historical_profiles"&&req.method==="GET"){const data=[{data:make("ARCHIVE-ONLY","AAA SP 3.0 999999")}];res.writeHead(200,{"Content-Type":"application/json","Content-Range":"0-0/1"});res.end(JSON.stringify(data));return}
   if(url.pathname!=="/rest/v1/dna_profiles"){res.writeHead(404).end();return}
   if(req.method==="GET"){reads++;if(readFailure){res.writeHead(503).end();return}const offset=Number(url.searchParams.get("offset")||0);const data=rows.slice(offset,offset+500);res.writeHead(200,{"Content-Type":"application/json","Content-Range":offset+"-"+(offset+data.length-1)+"/"+rows.length});res.end(JSON.stringify(data));return}
   if(req.method==="POST"){posts++;assert.equal(url.searchParams.has("on_conflict"),false);assert.equal(req.headers.prefer,"return=minimal");for await(const _ of req){}res.writeHead(writeConflict?409:201).end();return}if(req.method==="DELETE"){deletes++;res.writeHead(204).end();return}res.writeHead(405).end();
