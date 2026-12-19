@@ -2,7 +2,7 @@ const markers=["Oa2","Oa7","Oa26","Oa35","UN5","UN7","UN10","UN13","UN14","UN15"
 export type Profile = {cig:string;name:string;ring:string;sex?:string;alleles:Record<string,[string,string]>};
 export type Dash = "unknown" | "homo";
 export type Alternative = "unrelated" | "sibling";
-export type Settings = {dash:Dash;mutation:number;alternative:Alternative};
+export type Settings = {dash:Dash;mutation:number;alternative:Alternative;mutationMethod?:"transmission"|"exclusion"};
 type Freq = Record<string,number>;
 type Frequencies = Record<string,Freq>;
 type Pair = string[];
@@ -64,16 +64,33 @@ export function locusPE(p:Freq,trio:boolean):number{
  return Math.max(0,Math.min(1,pe));
 }
 export function score(child:Profile,candidate:Profile,fixed:Profile|undefined,freq:Frequencies,s:Settings){
- let log10=0,used=0,zero=false;const rows=markers.map(m=>{
+ const useExclusion=s.mutationMethod==="exclusion";
+ const baseSettings={...s,mutation:0};
+ const preliminary=markers.map(m=>{
   const a=observed(child,m), b=observed(candidate,m), c=fixed?observed(fixed,m):[];
-  const lr=locusLR(a,b,c,freq[m]||{},s);
-  if(lr!==null){used++;if(lr===0)zero=true;else log10+=Math.log10(lr)}
-  return {marker:m,lr,shared:a.filter(v=>b.includes(v)),child:a,candidate:b,fixed:c};
+  const p=freq[m]||{};
+  const baseLR=locusLR(a,b,c,p,baseSettings);
+  const pe=locusPE(p,Boolean(fixed));
+  const fixedConflict=Boolean(fixed&&a.length&&c.length&&Object.keys(p).length&&childProbability(a,p,gametes(c,p,s.dash),s.dash)===0);
+  return {marker:m,baseLR,pe,fixedConflict,shared:a.filter(v=>b.includes(v)),child:a,candidate:b,fixed:c};
  });
- const log=used?(zero?-Infinity:log10):null;
+ const divergenceCount=preliminary.filter(r=>r.baseLR===0).length;
+ const fixedConflicts=preliminary.filter(r=>r.fixedConflict).map(r=>r.marker);
+ // The average mutation-rate / average exclusion approximation concerns an unrelated alternative.
+ // Limit the exploratory substitution to two inconsistent loci; never infer a mutation from a missing allele.
+ const canAdjust=useExclusion&&s.mutation>0&&s.alternative==="unrelated"&&divergenceCount<=2&&fixedConflicts.length===0;
+ let log10=0,used=0,zero=false;
+ const rows=preliminary.map(r=>{
+  const p=freq[r.marker]||{};
+  const adjusted=canAdjust&&r.baseLR===0&&r.pe>0&&s.mutation<r.pe;
+  const lr=useExclusion?(adjusted?s.mutation/r.pe:r.baseLR):locusLR(r.child,r.candidate,r.fixed,p,s);
+  if(lr!==null){used++;if(lr===0)zero=true;else log10+=Math.log10(lr)}
+  return {...r,lr,adjusted};
+ });
+ const log=used&&!(useExclusion&&fixedConflicts.length)?(zero?-Infinity:log10):null;
  const icp=log===null?null:10**log;
  const pp=icp===null?null:icp/(1+icp);
- return {rows,used,log10:log,icp,pp};
+ return {rows,used,log10:log,icp,pp,divergenceCount,fixedConflicts,mutationLoci:rows.filter(r=>r.adjusted).map(r=>r.marker)};
 }
 export function combinedPE(freq:Frequencies,trio:boolean){
  return 1-markers.reduce((acc,m)=>acc*(1-locusPE(freq[m]||{},trio)),1);
