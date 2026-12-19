@@ -35,32 +35,44 @@ type SearchProfile=Profile & {birthPrinted?:string;sample?:string};
 type Role="father"|"mother";
 type SearchProps={profiles:SearchProfile[];child?:SearchProfile;fixedFather?:SearchProfile;fixedMother?:SearchProfile;mode:"duo"|"trio";duoRole:Role;trioRole:Role;onRole:(role:Role)=>void;settings:Settings;onSelect:(id:string,role:Role,hasFixed:boolean)=>void};
 const knownSex=(p:Profile)=>{const s=(p.sex||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();return s==="macho"||s==="m"?"father":s==="femea"||s==="f"?"mother":null};
-const dateKey=(s?:string)=>{const m=s?.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);return m?m[3]+m[2]+m[1]:""};
+const dateKey=(s?:string)=>{
+ const m=s?.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+ if(!m)return "";
+ const day=Number(m[1]),month=Number(m[2]),year=Number(m[3]);
+ const date=new Date(Date.UTC(year,month-1,day));
+ return date.getUTCFullYear()===year&&date.getUTCMonth()===month-1&&date.getUTCDate()===day?m[3]+m[2]+m[1]:"";
+};
+const bornLater=(p:SearchProfile,child:SearchProfile)=>{
+ const candidateDate=dateKey(p.birthPrinted),childDate=dateKey(child.birthPrinted);
+ return Boolean(candidateDate&&childDate&&candidateDate>childDate);
+};
 export function CandidateSearch({profiles,child,fixedFather,fixedMother,mode,duoRole,trioRole,onRole,settings,onSelect}:SearchProps){
- const [open,setOpen]=useState(false),[showConflicts,setShowConflicts]=useState(false),[allSex,setAllSex]=useState(false),[offset,setOffset]=useState(0);
+ const [open,setOpen]=useState(false),[showConflicts,setShowConflicts]=useState(false),[allSex,setAllSex]=useState(false),[includeLater,setIncludeLater]=useState(false),[offset,setOffset]=useState(0);
  const role=mode==="duo"?duoRole:trioRole, fixed=mode==="trio"?(role==="mother"?fixedFather:fixedMother):undefined;
  const fixedValid=fixed&&fixed.cig!==child?.cig?fixed:undefined;
+ const eligible=useMemo(()=>child?profiles.filter(p=>p.cig!==child.cig&&p.cig!==fixedValid?.cig&&(allSex||knownSex(p)===null||knownSex(p)===role)):[],[profiles,child,fixedValid,allSex,role]);
+ const laterCount=child?eligible.filter(p=>bornLater(p,child)).length:0;
  const ranking=useMemo(()=>{
   if(!open||!child)return [];
   const freq=estimateFrequencies(profiles,new Set([child.cig,...(fixedValid?[fixedValid.cig]:[])]),settings.dash);
   const c=observedAlleles(child), f=fixedValid?observedAlleles(fixedValid):undefined;
-  return profiles.filter(p=>p.cig!==child.cig&&p.cig!==fixedValid?.cig&&(allSex||knownSex(p)===null||knownSex(p)===role)).map(p=>{
+  return eligible.filter(p=>includeLater||!bornLater(p,child)).map(p=>{
    const a=observedAlleles(p);const results=markers.map(m=>compareEvidenceLocus(c[m],a[m],f?.[m]));
    const conflicts=results.filter(r=>r==="incompatible").length, shared=results.filter(r=>r==="compatible").length, missing=results.length-conflicts-shared;
    const stats=score(child,p,fixedValid,freq,settings);
    return {p,conflicts,shared,missing,...stats};
   }).filter(x=>x.shared+x.conflicts>0&&x.used>0).sort((a,b)=>a.conflicts-b.conflicts||(b.log10??-Infinity)-(a.log10??-Infinity)||b.shared-a.shared||a.p.ring.localeCompare(b.p.ring,"pt-BR"));
- },[open,child,fixedValid,profiles,role,settings,allSex]);
+ },[open,child,fixedValid,profiles,eligible,settings,includeLater]);
  const noConflicts=ranking.filter(x=>x.conflicts===0).length, matches=showConflicts?ranking:ranking.filter(x=>x.conflicts===0);
  const page=Math.min(offset,Math.max(0,Math.ceil(matches.length/20)-1));
  return <section className="no-print" style={{margin:"12px 0 20px",padding:16,border:"1px solid #b9c9c1",borderRadius:10}}>
   <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"center",flexWrap:"wrap"}}><div><h3 style={{margin:0}}>Investigar genealogia</h3><small>Busque possíveis pais ou mães entre os CIGs cadastrados.</small></div><button type="button" disabled={!child} aria-expanded={open} onClick={()=>{setOpen(v=>!v);setOffset(0)}} style={{padding:"9px 14px",border:"1px solid #64748b",borderRadius:6}}>{open?"Fechar investigação":"Buscar possíveis genitores"}</button></div>
   {!child&&<p>Selecione primeiro o CIG do filhote.</p>}
   {open&&child&&<div style={{marginTop:14}}><div className="filters" role="group" aria-label="Genitor a investigar"><button type="button" className={role==="father"?"selected":""} aria-pressed={role==="father"} onClick={()=>{onRole("father");setOffset(0)}}>Buscar pai</button><button type="button" className={role==="mother"?"selected":""} aria-pressed={role==="mother"} onClick={()=>{onRole("mother");setOffset(0)}}>Buscar mãe</button></div>
-   <p><b>Filhote:</b> {child.name} — {child.ring}<br/><b>{role==="mother"?"Pai":"Mãe"} conhecido(a):</b> {fixedValid?fixedValid.name+" — "+fixedValid.ring:"Não informado — busca em dupla"} </p>
-   <div style={{display:"flex",gap:16,flexWrap:"wrap",margin:"10px 0"}}><label><input type="checkbox" checked={showConflicts} onChange={e=>{setShowConflicts(e.target.checked);setOffset(0)}}/> Incluir candidatos com divergências</label><label><input type="checkbox" checked={allSex} onChange={e=>{setAllSex(e.target.checked);setOffset(0)}}/> Incluir sexo cadastrado diferente</label></div>
-   <p><b>{ranking.length} perfis avaliáveis • {noConflicts} sem divergências observadas</b><br/><small>Sexo desconhecido é incluído; datas não eliminam candidatos. Ordenação por menos divergências e maior índice genético. As probabilidades são estimativas individuais (prior 50%), não somam 100%. Clique em Comparar para abrir a análise completa.</small></p>
-   {!matches.length?<p>Nenhum candidato nesta seleção. Revise os filtros ou inclua candidatos com divergências.</p>:<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13,textAlign:"left"}}><thead><tr><th>Ave / anilha</th><th>Compatíveis</th><th>Divergências</th><th>Sem dados</th><th>Probabilidade estimada</th><th>Ação</th></tr></thead><tbody>{matches.slice(page*20,page*20+20).map(({p,shared,conflicts,missing,pp})=><tr key={p.cig} style={{borderBottom:"1px solid #e5e7eb"}}><td style={{padding:"9px 4px"}}><b>{p.name}</b>{p.name!==p.ring&&<><br/><small>{p.ring}</small></>}<br/><small>{p.sex||"Sexo não informado"}{p.sample?" • "+p.sample:""}{dateKey(p.birthPrinted)&&dateKey(child.birthPrinted)&&dateKey(p.birthPrinted)>dateKey(child.birthPrinted)?" • Nascimento registrado posterior ao filhote":""}</small></td><td>{shared}/15</td><td style={{fontWeight:700,color:conflicts?"#b42318":"#087443"}}>{conflicts}</td><td>{missing}</td><td>{pp===null?"—":(pp*100).toLocaleString("pt-BR",{maximumFractionDigits:4})+"%"}</td><td><button type="button" aria-label={`Comparar ${p.name} — ${p.ring}`} style={{padding:"8px 12px",background:"#183e35",color:"#fff",border:"1px solid #183e35",borderRadius:7,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",minHeight:36}} onClick={()=>{onSelect(p.cig,role,Boolean(fixedValid));setOpen(false)}}>Comparar</button></td></tr>)}</tbody></table></div>}
+   <p><b>Filhote:</b> {child.name} — {child.ring}{dateKey(child.birthPrinted)?" • Nasc.: "+child.birthPrinted:" • Nascimento não informado"}<br/><b>{role==="mother"?"Pai":"Mãe"} conhecido(a):</b> {fixedValid?fixedValid.name+" — "+fixedValid.ring:"Não informado — busca em dupla"} </p>
+   <div style={{display:"flex",gap:16,flexWrap:"wrap",margin:"10px 0"}}><label><input type="checkbox" checked={showConflicts} onChange={e=>{setShowConflicts(e.target.checked);setOffset(0)}}/> Incluir candidatos com divergências</label><label><input type="checkbox" checked={allSex} onChange={e=>{setAllSex(e.target.checked);setOffset(0)}}/> Incluir sexo cadastrado diferente</label><label><input type="checkbox" checked={includeLater} onChange={e=>{setIncludeLater(e.target.checked);setOffset(0)}}/> Incluir aves nascidas após o filhote</label></div>
+   <p><b>{ranking.length} perfis avaliáveis • {noConflicts} sem divergências observadas</b><br/><small>Sexo desconhecido é incluído. {dateKey(child.birthPrinted)?(includeLater?`${laterCount} aves nascidas após o filhote podem aparecer (filtro de data desativado).`:`${laterCount} aves nascidas após o filhote excluídas da busca.`):"Filhote sem data de nascimento válida: não é possível aplicar o filtro de data."} Aves sem data de nascimento válida continuam na busca. Ordenação por menos divergências e maior índice genético. As probabilidades são estimativas individuais (prior 50%), não somam 100%. Clique em Comparar para abrir a análise completa.</small></p>
+   {!matches.length?<p>Nenhum candidato nesta seleção. Revise os filtros ou inclua candidatos com divergências.</p>:<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13,textAlign:"left"}}><thead><tr><th>Ave / anilha</th><th>Compatíveis</th><th>Divergências</th><th>Sem dados</th><th>Probabilidade estimada</th><th>Ação</th></tr></thead><tbody>{matches.slice(page*20,page*20+20).map(({p,shared,conflicts,missing,pp})=><tr key={p.cig} style={{borderBottom:"1px solid #e5e7eb"}}><td style={{padding:"9px 4px"}}><b>{p.name}</b>{p.name!==p.ring&&<><br/><small>{p.ring}</small></>}<br/><small>{p.sex||"Sexo não informado"}{p.sample?" • "+p.sample:""}{dateKey(p.birthPrinted)?" • Nasc.: "+p.birthPrinted:" • Nascimento não informado"}{bornLater(p,child)?" • Nascimento registrado posterior ao filhote":""}</small></td><td>{shared}/15</td><td style={{fontWeight:700,color:conflicts?"#b42318":"#087443"}}>{conflicts}</td><td>{missing}</td><td>{pp===null?"—":(pp*100).toLocaleString("pt-BR",{maximumFractionDigits:4})+"%"}</td><td><button type="button" aria-label={`Comparar ${p.name} — ${p.ring}`} style={{padding:"8px 12px",background:"#183e35",color:"#fff",border:"1px solid #183e35",borderRadius:7,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",minHeight:36}} onClick={()=>{onSelect(p.cig,role,Boolean(fixedValid));setOpen(false)}}>Comparar</button></td></tr>)}</tbody></table></div>}
    {matches.length>20&&<div className="filters" style={{marginTop:12}}><button type="button" disabled={page===0} onClick={()=>setOffset(page-1)}>Anterior</button><span>{page+1} / {Math.ceil(matches.length/20)}</span><button type="button" disabled={(page+1)*20>=matches.length} onClick={()=>setOffset(page+1)}>Próxima</button></div>}
    <p style={{fontSize:12}}>Sem divergências observadas não significa filiação confirmada; confira os alelos faltantes, a anilha e os laudos originais.</p>
   </div>}
