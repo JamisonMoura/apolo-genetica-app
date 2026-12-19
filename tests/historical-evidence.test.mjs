@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {markers, profileStatus, validateNewProfile, evidenceAlleles, compareEvidenceLocus, matchFullRingForLookup} from '../app/cig-validation.ts';
+import {markers, profileStatus, validateNewProfile, evidenceAlleles, compareEvidenceLocus, matchFullRingForLookup, observedAlleles} from '../app/cig-validation.ts';
 const legacy=(ring='JCG SP 3.0 14/15 321')=>{
  const alleles=Object.fromEntries(markers.map(m=>[m,['15','20']]));
  return {cig:'synthetic-hist',name:'Synthetic',ring,sourceRing:ring,historicalId:999,sourceFile:'synthetic.pdf',sample:'SYN0001',alleles,review:Object.fromEntries(markers.map(m=>[m,{snapshot:JSON.stringify(alleles[m]),status:'confirmed'}]))};
@@ -32,4 +32,15 @@ test('full ring lookup refuses same serial on another year and suffix alone',()=
  assert.equal(matchFullRingForLookup('JCG SP 3.0 14/15 321','JCG SP 3.0 15/16 321'),false);
  assert.equal(matchFullRingForLookup('SP 3.0 AAA 000321','000321'),false);
  assert.equal(matchFullRingForLookup('000321','000321'),false);
+});
+
+test('exploratory comparisons accept historical profiles without a documentary review',()=>{
+ const p=legacy();p.review={};p.alleles.UN10=['15','45'];p.alleles.UN38=['65',''];p.alleles.UN19=['45','-'];
+ assert.equal(profileStatus(p,[p]),'pending');
+ const a=observedAlleles(p);
+ assert.deepEqual(a.UN10,['15','45']);
+ assert.deepEqual(a.UN38,['65','']);
+ assert.deepEqual(a.UN19,['45','']);
+ assert.equal(compareEvidenceLocus(a.UN10,['15','20'],['15','20']),'incompatible');
+ assert.deepEqual(p.review,{});
 });
