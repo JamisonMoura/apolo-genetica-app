@@ -10,21 +10,26 @@ export function sameFullRing(a:unknown,b:unknown):boolean {
 }
 
 export function pairValid(v:unknown){return Array.isArray(v)&&v.length===2&&v.every(a=>typeof a==="string"&&/^\d{1,3}$/.test(a)&&Number(a)>0)}
-export function validate(p:any, existing:any[]=[]):string|null{
- if(!p||typeof p.cig!=="string"||!p.cig.trim()||typeof p.name!=="string"||!p.name.trim()||!suffix(p.ring))return "CIG, nome e anilha com seis dígitos finais são obrigatórios.";
- if(p.sourceRing!==undefined&&(!suffix(p.sourceRing)||suffix(p.sourceRing)!==suffix(p.ring)||(!isBareSuffix(p.sourceRing)&&!isBareSuffix(p.ring)&&identityText(p.sourceRing)!==identityText(p.ring))))return "Anilha do certificado divergente ou ausente.";
+// Historic identity is read-only and must preserve the exact certificate ring and reference.
+function historicalIdentity(p:any):boolean {
+ const ring=identityText(p?.ring);
+ return Number.isInteger(p?.historicalId)&&p.historicalId>0&&typeof p?.sourceFile==="string"&&Boolean(p.sourceFile.trim())&&Boolean(identityText(p?.sample))&&ring.length>=5&&/\d/.test(ring)&&!/^\d+$/.test(ring)&&ring===identityText(p.sourceRing);
+}
+export function validate(p:any, existing:any[]=[], allowHistorical=false):string|null{
+ if(!p||typeof p.cig!=="string"||!p.cig.trim()||typeof p.name!=="string"||!p.name.trim()||(!suffix(p.ring)&&!(allowHistorical&&historicalIdentity(p))))return "CIG, nome e anilha com seis dígitos finais são obrigatórios.";
+ if(p.sourceRing!==undefined&&!(allowHistorical&&historicalIdentity(p))&&(!suffix(p.sourceRing)||suffix(p.sourceRing)!==suffix(p.ring)||(!isBareSuffix(p.sourceRing)&&!isBareSuffix(p.ring)&&identityText(p.sourceRing)!==identityText(p.ring))))return "Anilha do certificado divergente ou ausente.";
  if(!p.alleles||!p.review||Object.keys(p.alleles).length!==15||Object.keys(p.review).length!==15)return "Confira os 15 marcadores.";
  for(const m of markers){const a=p.alleles[m],v=p.review[m];if(!Array.isArray(a)||a.length!==2||!a.every((x:unknown)=>typeof x==="string"&&(x===""||(/^\d{1,3}$/.test(x)&&Number(x)>0))))return "Alelos inválidos: "+m;
  if(!v||v.snapshot!==JSON.stringify(a)||!["confirmed","inconclusive"].includes(v.status))return "Conferência pendente: "+m;
  if(v.status==="confirmed"&&!pairValid(a))return "Par incompleto: "+m;
  if(v.status==="inconclusive"&&(typeof v.reason!=="string"||!v.reason.trim()))return "Justifique o resultado inconclusivo: "+m;
  }
- for(const q of existing){if(!q||typeof q.cig!=="string")continue;const same=q.cig.trim().toLowerCase()===p.cig.trim().toLowerCase();if(same&&(q.cig!==p.cig||identityText(q.ring)!==identityText(p.ring)||(identityText(q.name)&&identityText(q.name)!==identityText(p.name))||(identityText(q.sample)&&identityText(q.sample)!==identityText(p.sample))))return "CIG já associado a outra identificação; revisão documental necessária.";if(!same&&suffix(q.ring)===suffix(p.ring))return "Colisão de anilha: "+q.cig;if(!same&&identityText(p.sample)&&identityText(q.sample)===identityText(p.sample))return "Colisão de amostra: "+q.cig;}
+ for(const q of existing){if(!q||typeof q.cig!=="string")continue;const same=q.cig.trim().toLowerCase()===p.cig.trim().toLowerCase();if(same&&(q.cig!==p.cig||identityText(q.ring)!==identityText(p.ring)||(identityText(q.name)&&identityText(q.name)!==identityText(p.name))||(identityText(q.sample)&&identityText(q.sample)!==identityText(p.sample))))return "CIG já associado a outra identificação; revisão documental necessária.";if(!same&&((suffix(p.ring)&&suffix(q.ring)===suffix(p.ring))||(identityText(q.ring)&&identityText(q.ring)===identityText(p.ring))))return "Colisão de anilha: "+q.cig;if(!same&&identityText(p.sample)&&identityText(q.sample)===identityText(p.sample))return "Colisão de amostra: "+q.cig;}
  return null;
 }
 export function compareLocus(c:unknown,f:unknown,m?:unknown){if(!pairValid(c)||!pairValid(f)||(m!==undefined&&!pairValid(m)))return "inconclusive" as const;const ch=c as string[],fa=f as string[],mo=m as string[]|undefined;return (mo?((mo.includes(ch[0])&&fa.includes(ch[1]))||(mo.includes(ch[1])&&fa.includes(ch[0]))):ch.some(a=>fa.includes(a)))?"compatible" as const:"incompatible" as const}
 
-export function profileStatus(p:any, existing:any[]=[]){if(validate(p,existing))return "pending";return markers.some(m=>p.review[m].status==="inconclusive")?"inconclusive":"confirmed"}
+export function profileStatus(p:any, existing:any[]=[]){if(validate(p,existing,true))return "pending";return markers.some(m=>p.review[m].status==="inconclusive")?"inconclusive":"confirmed"}
 export function reviewedAlleles(p:any, existing:any[]=[]){const status=profileStatus(p,existing);return Object.fromEntries(markers.map(m=>[m,status!=="pending"&&p.review[m].status==="confirmed"?p.alleles[m]:["",""]]))}
 
 // New submissions must carry a complete ring; historical suffix-only records remain searchable but must not be newly written.
@@ -55,4 +60,25 @@ export function extractCertificateSample(raw:string):string {
  const table=after.match(/^\s*Cliente\s+Unigen\s+[A-Z0-9][A-Z0-9./-]*\s+\d{1,2}\/\d{1,2}\/\d{4}\s+([A-Z]{0,4}\d{4,12})(?=\s|$)/i);
  const direct=after.match(/^\s*[:\-]?\s*([A-Z]{0,4}\d{4,12})(?=\s|$)/i);
  return (table?.[1]??direct?.[1]??"").toUpperCase();
+}
+
+// Comparison evidence only: a blank denotes an unknown allele, not a homozygous call.
+// Report a contradiction only if no possible transmission explains the observations.
+export function compareEvidenceLocus(c:unknown,f:unknown,m?:unknown){
+ const valid=(v:unknown):v is string[]=>Array.isArray(v)&&v.length===2&&v.every(x=>typeof x==="string"&&(x===""||(/^\d{1,3}$/.test(x)&&Number(x)>0)));
+ if(!valid(c)||!valid(f)||(m!==undefined&&!valid(m)))return "inconclusive" as const;
+ const ch=c,fa=f,mo=m as string[]|undefined;
+ const known=(p:string[],a:string)=>p.includes(a);
+ const possible=(p:string[],a:string)=>a===""||known(p,a)||p.includes("");
+ if(!mo){
+  if(ch.every(Boolean)&&!ch.some(a=>possible(fa,a)))return "incompatible" as const;
+  return ch.every(Boolean)&&ch.some(a=>known(fa,a))?"compatible" as const:"inconclusive" as const;
+ }
+ const feasible=(x:string,y:string)=>possible(fa,x)&&possible(mo,y);
+ if(!feasible(ch[0],ch[1])&&!feasible(ch[1],ch[0]))return "incompatible" as const;
+ return ch.every(Boolean)&&((known(fa,ch[0])&&known(mo,ch[1]))||(known(fa,ch[1])&&known(mo,ch[0])))?"compatible" as const:"inconclusive" as const;
+}
+export function evidenceAlleles(p:any,existing:any[]=[]){
+ const status=profileStatus(p,existing);
+ return Object.fromEntries(markers.map(m=>[m,status!=="pending"&&(p.review[m].status==="confirmed"||(p.review[m].status==="inconclusive"&&p.alleles[m].includes("")))?p.alleles[m]:["",""]]));
 }
