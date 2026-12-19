@@ -1,5 +1,5 @@
 type Field={label:string;value:string;detail?:string};
-type Stats={subject:string;context:string;settings:string;metrics:Field[];fixed:string;warningTitle:string;warning:string;sensitivity:string[][];indices:string[][];methodology:string};
+type Stats={assessment?:string;subject:string;context:string;settings:string;metrics:Field[];fixed:string;warningTitle:string;warning:string;sensitivity:string[][];indices:string[][];methodology:string};
 export type DnaReport={birds:Field[];summary:Field[];comparison:string[][];verdict:string;interpretation:string;stats?:Stats;note:string};
 const tidy=(s:string)=>s.replace(/\s+/g," ").trim();
 const val=(el:Element|null|undefined)=>tidy(el?.textContent||"");
@@ -8,7 +8,7 @@ function reportData(root:HTMLElement):DnaReport{
  const birds=Array.from(root.querySelectorAll(".dna-report-ident > div")).map(e=>({label:val(e.querySelector("span")),value:val(e.querySelector("b")),detail:val(e.querySelector("small"))}));
  const summary=Array.from(root.querySelectorAll(".dna-report-summary > div")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("b")),detail:val(e.querySelectorAll("small")[1])}));
  const st=root.querySelector("[data-pdf-stats]"),alert=st?.querySelector("[data-pdf-alert]");
- const stats=st?{subject:val(st.querySelector("[data-pdf-subject]")),context:val(st.querySelector("[data-pdf-context]")),settings:val(st.querySelector("[data-pdf-settings]")),metrics:Array.from(st.querySelectorAll("[data-pdf-metric]")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("div"))})),fixed:val(st.querySelector("[data-pdf-fixed]")),warningTitle:val(alert?.querySelector("b")),warning:val(alert?.querySelector("p")),sensitivity:tableRows(alert?.querySelector("table")||null),indices:tableRows(st.querySelector("details table")),methodology:val(st.querySelector("details p"))}:undefined;
+ const stats=st?{assessment:val(st.querySelector("[data-pdf-assessment]")),subject:val(st.querySelector("[data-pdf-subject]")),context:val(st.querySelector("[data-pdf-context]")),settings:val(st.querySelector("[data-pdf-settings]")),metrics:Array.from(st.querySelectorAll("[data-pdf-metric]")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("div"))})),fixed:val(st.querySelector("[data-pdf-fixed]")),warningTitle:val(alert?.querySelector("b")),warning:val(alert?.querySelector("p")),sensitivity:tableRows(alert?.querySelector("table")||null),indices:tableRows(st.querySelector("details table")),methodology:val(st.querySelector("details p"))}:undefined;
  return {birds,summary,comparison:tableRows(root.querySelector(":scope > table")),verdict:val(root.querySelector(".dna-report-conclusion h2")),interpretation:val(root.querySelector(".dna-report-conclusion p")),stats,note:val(root.querySelector("footer p"))};
 }
 type Logo={width:number;height:number;hex:string};
@@ -44,7 +44,7 @@ export function buildDnaPdf(data:DnaReport,logo?:Logo):Uint8Array{
  const table=(rows:string[][],ratios:number[],size:number,heading?:string,statusCol=-1)=>{if(!rows.length)return;const count=rows[0].length,ws=ratios.length===count?ratios.map(r=>r*CW):Array(count).fill(CW/count);const leading=size+2.5;
  const cells=(row:string[],isHeader:boolean)=>ws.map((w,i)=>wrap(row[i]||"",w-12,size,isHeader));
  const height=(row:string[],isHeader:boolean)=>Math.max(...cells(row,isHeader).map(c=>c.length))*leading+(isHeader?10:5);
- const draw=(row:string[],index:number,isHeader:boolean)=>{const arr=cells(row,isHeader),h=height(row,isHeader);stream+=rect(M,y-h,CW,h,isHeader?C.navy:index%2?C.pale:C.white);let x=M;arr.forEach((cell,j)=>{const state=row[j]||"",ink=isHeader?C.white:j===statusCol?(/incompatível|divergência/i.test(state)?C.red:/insuficientes|sem dados|mutação/i.test(state)?C.amber:/compatível/i.test(state)?C.green:C.ink):C.ink;cell.forEach((l,k)=>{stream+=line(l,x+6,y-(isHeader?6:3)-size-k*leading,size,isHeader||j===0||j===statusCol,ink)});x+=ws[j];});y-=h;};
+ const draw=(row:string[],index:number,isHeader:boolean)=>{const arr=cells(row,isHeader),h=height(row,isHeader);stream+=rect(M,y-h,CW,h,isHeader?C.navy:index%2?C.pale:C.white);let x=M;arr.forEach((cell,j)=>{const state=row[j]||"",ink=isHeader?C.white:j===statusCol?(/incompatível|divergência/i.test(state)?C.red:/dados ausentes/i.test(state)?C.muted:/parcial|possível|pelos dois|sem alelo|insuficientes|sem dados|mutação/i.test(state)?C.amber:/compatível|alelo compartilhado/i.test(state)?C.green:C.ink):C.ink;cell.forEach((l,k)=>{stream+=line(l,x+6,y-(isHeader?6:3)-size-k*leading,size,isHeader||j===0||j===statusCol,ink)});x+=ws[j];});y-=h;};
  const headerHeight=height(rows[0],true);if(heading){ensure(headerHeight+height(rows[1]||rows[0],false)+24);title(heading);}draw(rows[0],0,true);
  rows.slice(1).forEach((row,i)=>{const h=height(row,false);if(y-h<B){more();if(heading)title(heading+" (continuação)");draw(rows[0],0,true);}draw(row,i+1,false);});stream+=rect(M,y,CW,.6,C.line);y-=11;};
  const mode=data.summary.find(f=>/modalidade/i.test(f.label))?.value||"Comparação";
@@ -55,7 +55,7 @@ export function buildDnaPdf(data:DnaReport,logo?:Logo):Uint8Array{
  // Preserve the distinct observed-marker and statistical-marker counts.
  const highlight=prob?{label:prob.label,value:prob.value,detail:"Estimativa, não confirmação"}:undefined;
  title("Resultado da comparação");cards([...markers,...(highlight?[highlight]:[])],"metric",Math.max(1,markers.length+(highlight?1:0)));
- block(data.verdict,"Interpretação dos marcadores observados. Consulte os critérios e as limitações no detalhamento técnico.",/nenhuma incompatibilidade/i.test(data.verdict)?"good":/incompatibilidade|divergência/i.test(data.verdict)?"warn":"neutral");
+ block(data.verdict,data.stats?.assessment||"Interpretação dos marcadores observados. Consulte os critérios e as limitações no detalhamento técnico.",/nenhuma (incompatibilidade|divergência)/i.test(data.verdict)?"good":/incompatibilidade|divergência/i.test(data.verdict)?"warn":"neutral");
  const n=data.comparison[0]?.length||0;
  table(data.comparison,n===5?[.13,.19,.19,.19,.30]:[.16,.25,.25,.34],9.2,"Comparação dos 15 marcadores",n-1);
  title("Interpretação técnica");paragraph(data.interpretation,9.0);
