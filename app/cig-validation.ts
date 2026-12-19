@@ -95,7 +95,7 @@ export function matchFullRingForLookup(a:unknown,b:unknown):boolean {
 // Exploratory comparisons use the recorded values independently of documentary
 // review status. This does not change the stored review or the validation for writes.
 export function observedAlleles(p:any){
- const allele=(v:unknown)=>typeof v==="string"&&/^\d{1,3}$/.test(v)&&Number(v)>0?v:"";
+ const allele=(v:unknown)=>typeof v==="string"&&/^\d{1,3}$/.test(v)&&Number(v)>0?String(Number(v)):"";
  return Object.fromEntries(markers.map(m=>{
   const pair=p?.alleles?.[m];
   return [m,Array.isArray(pair)&&pair.length===2?[allele(pair[0]),allele(pair[1])]:["",""]];
