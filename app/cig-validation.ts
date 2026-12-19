@@ -82,3 +82,11 @@ export function evidenceAlleles(p:any,existing:any[]=[]){
  const status=profileStatus(p,existing);
  return Object.fromEntries(markers.map(m=>[m,status!=="pending"&&(p.review[m].status==="confirmed"||(p.review[m].status==="inconclusive"&&p.alleles[m].includes("")))?p.alleles[m]:["",""]]));
 }
+
+// Lookup only: tolerate spacing/case and the decimal-gauge comma, not a changed serial or year.
+// A bare number is not a complete ring, and names/birth dates are never identity keys.
+export function matchFullRingForLookup(a:unknown,b:unknown):boolean {
+ const key=(v:unknown)=>identityText(v).replace(/\b(\d),0\b/g,"$1.0").replace(/\s+/g," ");
+ const l=key(a),r=key(b);
+ return l.length>=5&&/\d/.test(l)&&/[^\d\s]/.test(l)&&l===r;
+}
