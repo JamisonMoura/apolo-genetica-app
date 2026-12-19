@@ -37,7 +37,19 @@ export async function appFetch(input: string, init?: RequestInit): Promise<Respo
     if (!["birds", "deleted-birds", "plans", "dna-profiles"].includes(key)) {
       return json({ error: "Rota não disponível no ambiente local." }, 403);
     }
-    const rows = read(key);
+    let rows = read(key);
+    if (key === "dna-profiles" && method === "GET" && rows.length===0) {
+      const seed = await fetch("/api/homologation-seed", {cache:"no-store", credentials:"same-origin"});
+      if (seed.ok) {
+        const data = await seed.json();
+        if (!Array.isArray(data.profiles)||data.profiles.length!==722) throw new Error("Invalid seed");
+        // Recheck after async fetch to preserve imports made in another tab.
+        rows=read(key);
+        if(rows.length===0){write(key,data.profiles);rows=data.profiles;}
+      } else if(seed.status!==404) {
+        return json({error:"Não foi possível carregar a base privada de homologação. Tente novamente."},503);
+      }
+    }
     if (method === "GET") {
       if (key === "birds") return json({ birds: rows });
       if (key === "dna-profiles") return json({ profiles: rows });
