@@ -1,4 +1,4 @@
-import { markers, observedAlleles } from "./cig-validation";
+const markers=["Oa2","Oa7","Oa26","Oa35","UN5","UN7","UN10","UN13","UN14","UN15","UN19","UN21","UN30","UN34","UN38"] as const;
 export type Profile = {cig:string;name:string;ring:string;sex?:string;alleles:Record<string,[string,string]>};
 export type Dash = "unknown" | "homo";
 export type Alternative = "unrelated" | "sibling";
@@ -6,7 +6,7 @@ export type Settings = {dash:Dash;mutation:number;alternative:Alternative};
 type Freq = Record<string,number>;
 type Frequencies = Record<string,Freq>;
 type Pair = string[];
-const observed = (p:Profile,m:string) => (observedAlleles(p)[m] as Pair).filter(Boolean);
+const observed = (p:Profile,m:string):Pair => {const a=p.alleles?.[m];return Array.isArray(a)&&a.length===2?a.filter(v=>typeof v==="string"&&/^\d{1,3}$/.test(v)&&Number(v)>0):[];};
 export function estimateFrequencies(profiles:Profile[], excluded:Set<string>,dash:Dash):Frequencies{
  const out:Frequencies={};
  for(const m of markers){
