@@ -379,3 +379,66 @@
 
 /* Mandatory OCR validation */
 .bird-dna-table tr.ocr-unverified{background:#fff9eb}.bird-dna-table tr.ocr-unverified>th{border-left:4px solid #d69a25}.bird-dna-table .ocr-check{width:120px}.ocr-check label{display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:800;color:#8a5b08;cursor:pointer}.ocr-check input{width:17px!important;height:17px;margin:0!important}.bird-dna-actions button:disabled{opacity:.55;cursor:not-allowed}
+
+/* Apolo Genética — comparação livre */
+@media screen {
+.apolo-dna-tabs{display:flex;gap:8px;margin:0 0 18px;flex-wrap:wrap}
+.apolo-dna-tabs button,.apolo-dna-segment button,.apolo-dna-primary,.apolo-dna-ghost{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-weight:700;cursor:pointer;min-height:42px;border:1px solid #d5dfd8;border-radius:9px;padding:10px 15px;background:#fff;color:#21483d}
+.apolo-dna-tabs button.selected,.apolo-dna-segment button.selected{background:#183e35;color:#fff;border-color:#183e35}
+.apolo-dna-tabs button span{font-size:12px;border-radius:6px;background:#e7eee9;color:#21483d;padding:2px 7px}
+.apolo-dna-workspace.panel{padding:clamp(14px,2.5vw,28px);border-radius:15px;border:1px solid #d7e2da;background:white;box-shadow:0 4px 18px #203f3010}
+.apolo-dna-hero{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px}
+.apolo-dna-hero h2{font-size:clamp(21px,2.4vw,28px);color:#183e35;margin:0 0 5px;letter-spacing:-.025em}
+.apolo-dna-hero p{margin:0;color:#586b62;font-size:14px}
+.apolo-dna-mode{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.apolo-dna-mode>small{color:#5a6b62;font-size:12px}
+.apolo-dna-segment{display:flex;gap:3px;align-items:center;padding:3px;background:#f2f5f2;border:1px solid #e1e7e2;border-radius:10px}
+.apolo-dna-segment button{border:0;background:transparent;min-height:36px;font-size:13px;padding:7px 13px}
+.apolo-dna-selectors{display:grid;gap:12px;margin-bottom:18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.apolo-dna-selectors.is-trio{grid-template-columns:repeat(3,minmax(0,1fr))}
+.apolo-dna-selector{border:1px solid #d7e2da;border-radius:12px;padding:14px;background:#f8faf8;display:flex;flex-direction:column;min-width:0;gap:10px}
+.apolo-dna-selector-title{color:#21483d;display:flex;align-items:center;gap:8px;font-size:13px}
+.apolo-dna-clear{margin-left:auto;display:grid;place-items:center;border:0;background:transparent;color:#5d6e65;cursor:pointer;padding:4px;border-radius:5px}
+.apolo-dna-selected{min-height:54px;display:flex;flex-direction:column;justify-content:center;padding:10px 12px;border:1px dashed #cfdbd3;border-radius:8px;color:#68776d;font-size:13px;overflow-wrap:anywhere}
+.apolo-dna-selected[data-selected=true]{border:1px solid #99b8a3;background:#eaf4ed;color:#163c2e}
+.apolo-dna-selected strong{font-size:16px;line-height:1.25}
+.apolo-dna-selected small{font-size:11px;margin-top:4px;color:#536a5b}
+.apolo-dna-searchfield{display:flex;align-items:center;gap:7px;background:#fff;border:1px solid #cfdad1;border-radius:8px;padding:0 9px;color:#64776a;min-width:0}
+.apolo-dna-searchfield input{min-width:0;width:100%;padding:10px 0;border:0!important;outline:0!important;background:transparent;font-size:13px;color:#243d32}
+.apolo-dna-searchfield:focus-within{outline:2px solid #527a60;outline-offset:1px}
+.apolo-dna-searchfield button{padding:3px;border:0;background:transparent;display:grid;place-items:center;color:#64776a;cursor:pointer}
+.apolo-dna-selector select{height:42px;width:100%;max-width:100%;font-size:13px;padding:8px;border:1px solid #cfdad1;border-radius:8px;background:white;color:#263e33}
+.apolo-dna-match-count{font-size:11px;color:#5b6e61}
+.apolo-dna-run,.apolo-dna-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 18px}
+.apolo-dna-run small{font-size:12px;color:#66756c}
+.apolo-dna-primary{background:#183e35;border-color:#183e35;color:#fff;min-height:46px;padding:12px 19px}
+.apolo-dna-primary:hover:not(:disabled){background:#275749}
+.apolo-dna-ghost:hover:not(:disabled){background:#edf4ee}
+.apolo-dna-primary:disabled,.apolo-dna-ghost:disabled{opacity:.48;cursor:not-allowed}
+.apolo-dna-result{border:1px solid #c9dacf;background:#f7faf7;border-radius:12px;padding:18px;margin:20px 0;scroll-margin-top:90px}
+.apolo-dna-result-title{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.apolo-dna-result-title h3{color:#183e35;font-size:20px;margin:0}
+.apolo-dna-result-title>span{font-size:12px;color:#365e49;background:#e5eee6;border-radius:6px;padding:4px 8px;font-weight:700}
+.apolo-dna-result-identity{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.apolo-dna-result-identity>div{flex:1 1 140px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.apolo-dna-result-identity small,.apolo-dna-result-identity span{font-size:12px;color:#607267}
+.apolo-dna-result-identity b{font-size:15px;overflow-wrap:anywhere}
+.apolo-dna-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.apolo-dna-metrics>div{display:flex;flex-direction:column;gap:4px;background:#fff;padding:12px;border:1px solid #dce6de;border-radius:9px;min-width:0}
+.apolo-dna-metrics strong{font-size:clamp(22px,3.5vw,32px);line-height:1;font-variant-numeric:tabular-nums}
+.apolo-dna-metrics small{font-size:12px;color:#5b6d61}
+.apolo-dna-metrics .compatible strong{color:#187248}.apolo-dna-metrics .divergent strong{color:#a22d32}.apolo-dna-metrics .missing strong{color:#846829}
+.apolo-dna-markerbar{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px;margin:14px 0}
+.apolo-dna-markerbar span{height:8px;border-radius:3px;background:#d1d8d1}
+.apolo-dna-markerbar .compatible{background:#248258}.apolo-dna-markerbar .incompatible{background:#ba4045}.apolo-dna-markerbar .inconclusive{background:#c9a45c}
+.apolo-dna-verdict{margin:0;font-weight:700;font-size:14px;color:#21483d;line-height:1.5}
+.apolo-dna-workspace .dna-table-wrap{margin:18px 0;overflow-x:auto}
+.apolo-dna-actions{margin-top:18px;margin-bottom:0;padding-top:15px;border-top:1px solid #e2e9e3}
+.apolo-dna-rank{background:#fcfdfc}
+.apolo-dna-rank h3{font-size:17px;color:#183e35}
+.apolo-dna-rank-header>button{background:#fff;color:#21483d;font-weight:700;cursor:pointer}
+.apolo-dna-rank-header>button:disabled{opacity:.5;cursor:not-allowed}
+.apolo-dna-workspace button:focus-visible,.apolo-dna-workspace select:focus-visible{outline:2px solid #527a60;outline-offset:2px}
+@media(max-width:1050px){.apolo-dna-selectors.is-trio{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.apolo-dna-selectors,.apolo-dna-selectors.is-trio{grid-template-columns:1fr}.apolo-dna-hero{align-items:flex-start}.apolo-dna-run .apolo-dna-primary{width:100%}.apolo-dna-mode{gap:7px}.apolo-dna-segment button{padding:7px 10px}.apolo-dna-result{padding:12px}.apolo-dna-metrics>div{padding:8px}.apolo-dna-metrics small{font-size:11px}.apolo-dna-markerbar{gap:2px}}
+}
