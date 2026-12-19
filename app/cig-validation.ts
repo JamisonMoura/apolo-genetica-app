@@ -101,3 +101,26 @@ export function observedAlleles(p:any){
   return [m,Array.isArray(pair)&&pair.length===2?[allele(pair[0]),allele(pair[1])]:["",""]];
  }));
 }
+
+// Descriptive evidence is intentionally separate from the original comparison and LR.
+export function describeLocusEvidence(c:unknown,f:unknown,m?:unknown,role:"father"|"mother"="father") {
+ const basic=compareEvidenceLocus(c,f,m);
+ const label=(kind:"compatible"|"partial"|"incompatible"|"missing",text:string)=>({kind,text});
+ if(basic==="incompatible")return label("incompatible","Divergência genética");
+ const obs=(v:unknown)=>Array.isArray(v)?v.filter((x):x is string=>typeof x==="string"&&/^\d{1,3}$/.test(x)&&Number(x)>0):[];
+ const ch=obs(c),fa=obs(f),mo=obs(m);
+ if(!ch.length||(!fa.length&&!mo.length))return label("missing","Dados ausentes");
+ const pf=ch.some(a=>fa.includes(a)),pm=ch.some(a=>mo.includes(a));
+ if(m===undefined){
+  if(pf)return ch.length===2&&fa.length===2?label("compatible","Alelo compartilhado"):label("partial","Compartilhamento parcial");
+  return !fa.length?label("missing","Dados ausentes"):label("partial","Sem alelo comum observado");
+ }
+ if(basic==="compatible")return label("compatible","Transmissão compatível");
+ if(!fa.length||!mo.length)return label("partial",pf||pm?"Compatibilidade parcial":"Genitor com dados ausentes");
+ if(ch.length===1){
+  if(pf&&pm)return label("partial","Alelo compartilhado pelos dois");
+  if(pf)return label("partial",role==="father"?"Alelo paterno possível":"Alelo materno possível");
+  if(pm)return label("partial",role==="father"?"Alelo materno possível":"Alelo paterno possível");
+ }
+ return label("partial",pf||pm?"Compatibilidade parcial":"Sem alelo comum observado");
+}
