@@ -442,3 +442,12 @@
 @media(max-width:1050px){.apolo-dna-selectors.is-trio{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.apolo-dna-selectors,.apolo-dna-selectors.is-trio{grid-template-columns:1fr}.apolo-dna-hero{align-items:flex-start}.apolo-dna-run .apolo-dna-primary{width:100%}.apolo-dna-mode{gap:7px}.apolo-dna-segment button{padding:7px 10px}.apolo-dna-result{padding:12px}.apolo-dna-metrics>div{padding:8px}.apolo-dna-metrics small{font-size:11px}.apolo-dna-markerbar{gap:2px}}
 }
+
+@media screen {
+.apolo-dna-hits{max-height:245px;overflow:auto;border:1px solid #ccdcd2;border-radius:8px;background:#fff;display:flex;flex-direction:column;gap:0}
+.apolo-dna-hits>.apolo-dna-match-count{padding:9px 11px;background:#edf4ee;position:sticky;top:0}
+.apolo-dna-hits .apolo-dna-hit{display:flex;flex-direction:column;text-align:left;align-items:flex-start;gap:3px;width:100%;padding:10px 12px;border:0;border-bottom:1px solid #e6ece7;background:white;color:#183e35;cursor:pointer;min-height:45px;overflow-wrap:anywhere}
+.apolo-dna-hits .apolo-dna-hit:hover,.apolo-dna-hits .apolo-dna-hit:focus-visible{background:#eaf4ed}
+.apolo-dna-hit small{font-size:11px;color:#64746a}
+.apolo-dna-hits p{padding:10px;margin:0;font-size:12px;color:#57665d}
+}
