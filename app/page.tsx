@@ -158,7 +158,7 @@ function ParentageDNA(){
    const identity=(v:unknown)=>typeof v==="string"?v.trim().toUpperCase():"";
    const registered=new Map(current.map(p=>[p.cig.trim().toLowerCase(),p]));
    if(registered.size!==current.length)throw new Error("CIGs duplicados no banco local; revisão necessária.");
-   for(const p of incoming){const q=registered.get(p.cig.trim().toLowerCase());if(q&&(!["name","ring","sample","sourceRing"].every(k=>identity((p as any)[k])===identity((q as any)[k]))||dnaMarkers.some(m=>JSON.stringify(p.alleles[m])!==JSON.stringify(q.alleles?.[m]))))throw new Error("Conflito de CIG "+p.cig+": arquivo não importado; confira os certificados.");}
+   for(const p of incoming){const q=registered.get(p.cig.trim().toLowerCase());if(q&&(!["ring","sample","sourceRing"].every(k=>identity((p as any)[k])===identity((q as any)[k]))||dnaMarkers.some(m=>JSON.stringify(p.alleles[m])!==JSON.stringify(q.alleles?.[m]))))throw new Error("Conflito de CIG "+p.cig+": arquivo não importado; confira os certificados.");}
    const added=incoming.filter(p=>!registered.has(p.cig.trim().toLowerCase()));
    const next=[...current,...added];
    localStorage.setItem("apolo-homologacao-v1:dna-profiles",JSON.stringify(next));
