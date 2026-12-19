@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {markers, profileStatus, validateNewProfile, evidenceAlleles, compareEvidenceLocus} from '../app/cig-validation.ts';
+const legacy=(ring='JCG SP 3.0 14/15 321')=>{
+ const alleles=Object.fromEntries(markers.map(m=>[m,['15','20']]));
+ return {cig:'synthetic-hist',name:'Synthetic',ring,sourceRing:ring,historicalId:999,sourceFile:'synthetic.pdf',sample:'SYN0001',alleles,review:Object.fromEntries(markers.map(m=>[m,{snapshot:JSON.stringify(alleles[m]),status:'confirmed'}]))};
+};
+test('historic full ring can compare but cannot bypass new profile rules',()=>{
+ const p=legacy(); assert.equal(profileStatus(p,[p]),'confirmed'); assert.ok(validateNewProfile(p));
+ assert.equal(profileStatus({...p,sourceRing:'JCG SP 3.0 14/15 322'},[p]),'pending');
+ assert.equal(profileStatus({...p,birthPrinted:'01/01/2000'},[p]),'confirmed');
+ assert.equal(profileStatus(p,[p,{...p,cig:'different'}]),'pending');
+});
+test('partial marker evidence detects only unavoidable conflict',()=>{
+ assert.equal(compareEvidenceLocus(['15','45'],['15','20'],['15','20']),'incompatible');
+ assert.equal(compareEvidenceLocus(['65','435'],['120','130'],['435','']),'incompatible');
+ assert.equal(compareEvidenceLocus(['45',''],['35','60'],['35','50']),'incompatible');
+ assert.equal(compareEvidenceLocus(['95','135'],['135',''],['95','125']),'compatible');
+ assert.equal(compareEvidenceLocus(['95','135'],['95',''],['95','125']),'inconclusive');
+ assert.equal(compareEvidenceLocus(['',''],['15','20'],['15','20']),'inconclusive');
+});
+test('unreviewed or flagged complete data is not used as evidence',()=>{
+ const p=legacy();p.alleles.UN38=['65',''];p.review.UN38={snapshot:JSON.stringify(p.alleles.UN38),status:'inconclusive',reason:'missing'};
+ assert.deepEqual(evidenceAlleles(p,[p]).UN38,['65','']);
+ p.review.UN38={snapshot:JSON.stringify(['65','130']),status:'inconclusive',reason:'disputed'};p.alleles.UN38=['65','130'];
+ assert.deepEqual(evidenceAlleles(p,[p]).UN38,['','']);
+ p.review={};assert.deepEqual(evidenceAlleles(p,[p]).UN38,['','']);
+});
