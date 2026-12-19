@@ -1,6 +1,6 @@
 "use client";
 
-import { markers as dnaMarkers, suffix, validate, validateNewProfile, pairValid, compareEvidenceLocus as compareLocus, profileStatus, evidenceAlleles as reviewedAlleles, sameFullRing, selectVisualCertificate, extractCertificateSample } from "./cig-validation";
+import { markers as dnaMarkers, suffix, validate, validateNewProfile, pairValid, compareEvidenceLocus as compareLocus, profileStatus, evidenceAlleles as reviewedAlleles, sameFullRing, matchFullRingForLookup, selectVisualCertificate, extractCertificateSample } from "./cig-validation";
 import { useEffect, useMemo, useState } from "react";
 import { appFetch, previewMode, previewToken } from "./preview-client";
 import { AlertTriangle, Archive, ArrowLeft, BarChart3, Bird, CalendarRange, CheckCircle2, ChevronDown, ChevronRight, Download, Dna, GitBranch, LayoutDashboard, Mars, Menu, Plus, Printer, RotateCcw, Search, ShieldCheck, Sparkles, Table2, Trash2, Venus, X } from "lucide-react";
@@ -335,7 +335,7 @@ function BirdDetail({birds,name,go,setMale,setFemale,setPedigreeTarget}:{birds:B
  const b=findBird(name,birds)||birds.find(isBreedable);if(!b)return null;
  const prod=productionSummary(b.name),quality=pedigreeQuality(b,birds),merit=birdMerit(b);
  const [dnaProfile,setDnaProfile]=useState<DNAProfile|null>(null),[dnaOpen,setDnaOpen]=useState(false);
- useEffect(()=>{let active=true;setDnaProfile(null);setDnaOpen(false);appFetch("/api/dna-profiles",{headers:apiHeaders()}).then(r=>r.ok?r.json():{profiles:[]}).then(d=>{const matches=(d.profiles||[]).filter((p:DNAProfile)=>sameFullRing(p.ring,b.ring)&&p.name.trim().toUpperCase()===b.name.trim().toUpperCase());if(active)setDnaProfile(matches.length===1?matches[0]:null)}).catch(()=>{});return()=>{active=false}},[b.name,b.ring]);
+ useEffect(()=>{let active=true;setDnaProfile(null);setDnaOpen(false);appFetch("/api/dna-profiles",{headers:apiHeaders()}).then(r=>r.ok?r.json():{profiles:[]}).then(d=>{const matches=(d.profiles||[]).filter((p:DNAProfile)=>matchFullRingForLookup(p.ring,b.ring)&&(!p.sourceRing||matchFullRingForLookup(p.ring,p.sourceRing)));if(active)setDnaProfile(matches.length===1?matches[0]:null)}).catch(()=>{});return()=>{active=false}},[b.name,b.ring]);
  const mates=birds.filter(x=>isActive(x)&&x.sex!==b.sex).map(x=>{const male=b.sex==="Macho"?b:x,female=b.sex==="Fêmea"?b:x;return{bird:x,...pairRating(male,female,birds)}}).filter(x=>!x.result.relationshipType).sort((a,c)=>c.score-a.score||a.result.F-c.result.F).slice(0,5);
  const diagnose=(mate:BirdRow)=>{if(b.sex==="Macho"){setMale(b.name);setFemale(mate.name)}else{setMale(mate.name);setFemale(b.name)}go("Calculadora genética")};
  return <><Title tag="FICHA INDIVIDUAL" title={b.name} text="Prontuário genealógico, produtivo e genético da ave."/>
