@@ -44,3 +44,12 @@ test('exploratory comparisons accept historical profiles without a documentary r
  assert.equal(compareEvidenceLocus(a.UN10,['15','20'],['15','20']),'incompatible');
  assert.deepEqual(p.review,{});
 });
+
+test('duo counts any observed shared allele without inventing the second allele',()=>{
+ assert.equal(compareEvidenceLocus(['25',''],['25','40']),'compatible');
+ assert.equal(compareEvidenceLocus(['25',''],['25','']),'compatible');
+ assert.equal(compareEvidenceLocus(['25',''],['30','40']),'inconclusive');
+ assert.equal(compareEvidenceLocus(['25','30'],['40','50']),'incompatible');
+ assert.equal(compareEvidenceLocus(['',''],['25','40']),'inconclusive');
+ assert.equal(compareEvidenceLocus(['25',''],['25','40'],['30','40']),'inconclusive');
+});
