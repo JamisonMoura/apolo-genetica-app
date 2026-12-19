@@ -57,7 +57,11 @@ export function validProfileBank(value:unknown):value is Profile[]{
 export function profileMatches(p:Profile,query:string){
  const normal=(v:unknown)=>identity(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Z0-9]/g,"");
  const q=normal(query);
- return !q||[p.name,p.ring,p.cig,p.sample].some(v=>normal(v).includes(q));
+ const fields=[p.name,p.ring,p.cig,p.sample];
+ if(!q||fields.some(v=>normal(v).includes(q)))return true;
+ // A anilha pode ser grafada AAA SP 3.0 ou SP 3,0 AAA; compare também os termos sem depender da ordem.
+ const tokens=query.trim().split(/\s+/).map(normal).filter(Boolean);
+ return tokens.length>1&&fields.some(v=>tokens.every(t=>normal(v).includes(t)));
 }
 
 export function estimateFrequencies(profiles:Profile[], excluded:Set<string>,dash:Dash):Frequencies{
