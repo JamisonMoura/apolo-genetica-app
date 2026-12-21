@@ -1,15 +1,15 @@
 type Field={label:string;value:string;detail?:string};
 type Stats={assessment?:string;subject:string;context:string;settings:string;metrics:Field[];fixed:string;warningTitle:string;warning:string;sensitivity:string[][];indices:string[][];methodology:string};
-export type DnaReport={birds:Field[];summary:Field[];comparison:string[][];verdict:string;interpretation:string;stats?:Stats;note:string};
+export type DnaReport={birds:Field[];summary:Field[];comparison:string[][];verdict:string;interpretation:string;stats?:Stats;additionalStats?:Stats[];note:string};
 const tidy=(s:string)=>s.replace(/\s+/g," ").trim();
 const val=(el:Element|null|undefined)=>tidy(el?.textContent||"");
 const tableRows=(el:Element|null)=>el?Array.from(el.querySelectorAll("tr")).map(r=>Array.from(r.querySelectorAll("th,td")).map(val)):[];
 function reportData(root:HTMLElement):DnaReport{
  const birds=Array.from(root.querySelectorAll(".dna-report-ident > div")).map(e=>({label:val(e.querySelector("span")),value:val(e.querySelector("b")),detail:val(e.querySelector("small"))}));
  const summary=Array.from(root.querySelectorAll(".dna-report-summary > div")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("b")),detail:val(e.querySelectorAll("small")[1])}));
- const st=root.querySelector("[data-pdf-stats]"),alert=st?.querySelector("[data-pdf-alert]");
- const stats=st?{assessment:val(st.querySelector("[data-pdf-assessment]")),subject:val(st.querySelector("[data-pdf-subject]")),context:val(st.querySelector("[data-pdf-context]")),settings:val(st.querySelector("[data-pdf-settings]")),metrics:Array.from(st.querySelectorAll("[data-pdf-metric]")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("div"))})),fixed:val(st.querySelector("[data-pdf-fixed]")),warningTitle:val(alert?.querySelector("b")),warning:val(alert?.querySelector("p")),sensitivity:tableRows(alert?.querySelector("table")||null),indices:tableRows(st.querySelector("details table")),methodology:val(st.querySelector("details p"))}:undefined;
- return {birds,summary,comparison:tableRows(root.querySelector(":scope > table")),verdict:val(root.querySelector(".dna-report-conclusion h2")),interpretation:val(root.querySelector(".dna-report-conclusion p")),stats,note:val(root.querySelector("footer p"))};
+ const analyses=Array.from(root.querySelectorAll("[data-pdf-stats]")).map(st=>{const alert=st.querySelector("[data-pdf-alert]");return {assessment:val(st.querySelector("[data-pdf-assessment]")),subject:val(st.querySelector("[data-pdf-subject]")),context:val(st.querySelector("[data-pdf-context]")),settings:val(st.querySelector("[data-pdf-settings]")),metrics:Array.from(st.querySelectorAll("[data-pdf-metric]")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("div"))})),fixed:val(st.querySelector("[data-pdf-fixed]")),warningTitle:val(alert?.querySelector("b")),warning:val(alert?.querySelector("p")),sensitivity:tableRows(alert?.querySelector("table")||null),indices:tableRows(st.querySelector("details table")),methodology:val(st.querySelector("details p"))};});
+ const [stats,...additionalStats]=analyses;
+ return {birds,summary,comparison:tableRows(root.querySelector(":scope > table")),verdict:val(root.querySelector(".dna-report-conclusion h2")),interpretation:val(root.querySelector(".dna-report-conclusion p")),stats,additionalStats,note:val(root.querySelector("footer p"))};
 }
 type Logo={width:number;height:number;hex:string};
 function getLogo(root:HTMLElement):Logo|undefined{
@@ -51,24 +51,25 @@ export function buildDnaPdf(data:DnaReport,logo?:Logo):Uint8Array{
  const date=data.summary.find(f=>/data de emissão/i.test(f.label))?.value||"";
  start("Relatório de parentesco por DNA",mode+(date?"  |  Emissão: "+date:""));
  title("Aves analisadas");cards(data.birds,"bird",Math.max(1,data.birds.length));
- const markers=data.summary.filter(f=>!/modalidade|data de emissão/i.test(f.label));const prob=data.stats?.metrics.find(f=>/prob\./i.test(f.label));
- // Preserve the distinct observed-marker and statistical-marker counts.
- const highlight=prob?{label:prob.label,value:prob.value,detail:"Estimativa, não confirmação"}:undefined;
- title("Resultado da comparação");cards([...markers,...(highlight?[highlight]:[])],"metric",Math.max(1,markers.length+(highlight?1:0)));
- block(data.verdict,data.stats?.assessment||"Interpretação dos marcadores observados. Consulte os critérios e as limitações no detalhamento técnico.",/nenhuma (incompatibilidade|divergência)/i.test(data.verdict)?"good":/incompatibilidade|divergência/i.test(data.verdict)?"warn":"neutral");
+ const markers=data.summary.filter(f=>!/modalidade|data de emissão/i.test(f.label));
+ const analyses=[...(data.stats?[data.stats]:[]),...(data.additionalStats||[])];
+ const highlights=analyses.flatMap(st=>{const prob=st.metrics.find(f=>/prob\./i.test(f.label));return prob?[{label:prob.label,value:prob.value,detail:"Estimativa condicional"}]:[]});
+ title("Resultado da comparação");cards([...markers,...highlights],"metric",Math.max(1,markers.length+highlights.length));
+ const explanation=analyses.length>1?"Paternidade e maternidade avaliadas no mesmo trio. As duas probabilidades são condicionais ao outro genitor e não representam uma probabilidade conjunta do casal.":data.stats?.assessment||"Interpretação dos marcadores observados. Consulte os critérios e as limitações no detalhamento técnico.";
+ block(data.verdict,explanation,/nenhuma (incompatibilidade|divergência)/i.test(data.verdict)?"good":/incompatibilidade|divergência/i.test(data.verdict)?"warn":"neutral");
  const n=data.comparison[0]?.length||0;
  table(data.comparison,n===5?[.13,.19,.19,.19,.30]:[.16,.25,.25,.34],9.2,"Comparação dos 15 marcadores",n-1);
  title("Interpretação técnica");paragraph(data.interpretation,9.0);
  // Statistical details remain separate from the primary result.
- if(data.stats){
- const st=data.stats;start("Análise estatística",st.subject||"Estimativa experimental de parentesco");
+ if(analyses.length){for(const st of analyses){
+ start(analyses.length>1?(/maternidade/i.test(st.subject)?"Análise de maternidade":"Análise de paternidade"):"Análise estatística",st.subject||"Estimativa experimental de parentesco");
  title("Índices de parentesco");cards(st.metrics,"metric",4);
  paragraph(st.context);paragraph(st.settings);paragraph(st.fixed);
  if(st.warningTitle)block(st.warningTitle,st.warning,"warn");
  if(st.sensitivity.length)table(st.sensitivity,[.29,.29,.42],9,"Sensibilidade à taxa de mutação");
  const method=()=>{ensure(24+wrap(st.methodology,CW,8.8).length*11.8+wrap(data.note,CW,8.8).length*11.8+14);title("Metodologia e limitações");paragraph(st.methodology,8.8);paragraph(data.note,8.8);};
  if(st.warningTitle){method();start("Detalhamento dos marcadores",st.subject||"Análise estatística de parentesco");table(st.indices,[.105,.16,.21,.16,.15,.215],9.1,"Índices por marcador",5);}else{table(st.indices,[.105,.16,.21,.16,.15,.215],8.3,"Índices por marcador",5);method();}
- }else{title("Nota técnica");paragraph(data.note);}
+ }}else{title("Nota técnica");paragraph(data.note);}
  if(stream)pages.push(stream);
  const count=pages.length,font=3+count*2,logoId=font+2,objects:string[]=[];
  objects[1]="<< /Type /Catalog /Pages 2 0 R >>";objects[2]="<< /Type /Pages /Count "+count+" /Kids ["+pages.map((_,i)=>(3+i*2)+" 0 R").join(" ")+"] >>";
