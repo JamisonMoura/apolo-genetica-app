@@ -24,7 +24,7 @@ export function validate(p:any, existing:any[]=[], allowHistorical=false):string
  if(v.status==="confirmed"&&!pairValid(a))return "Par incompleto: "+m;
  if(v.status==="inconclusive"&&(typeof v.reason!=="string"||!v.reason.trim()))return "Justifique o resultado inconclusivo: "+m;
  }
- for(const q of existing){if(!q||typeof q.cig!=="string")continue;const same=q.cig.trim().toLowerCase()===p.cig.trim().toLowerCase();if(same&&(q.cig!==p.cig||identityText(q.ring)!==identityText(p.ring)||(identityText(q.name)&&identityText(q.name)!==identityText(p.name))||(identityText(q.sample)&&identityText(q.sample)!==identityText(p.sample))))return "CIG já associado a outra identificação; revisão documental necessária.";if(!same&&((suffix(p.ring)&&suffix(q.ring)===suffix(p.ring))||(identityText(q.ring)&&identityText(q.ring)===identityText(p.ring))))return "Colisão de anilha: "+q.cig;if(!same&&identityText(p.sample)&&identityText(q.sample)===identityText(p.sample))return "Colisão de amostra: "+q.cig;}
+ for(const q of existing){if(!q||typeof q.cig!=="string")continue;const same=q.cig.trim().toLowerCase()===p.cig.trim().toLowerCase();if(same&&(q.cig!==p.cig||identityText(q.ring)!==identityText(p.ring)||(identityText(q.name)&&identityText(q.name)!==identityText(p.name))||(identityText(q.sample)&&identityText(q.sample)!==identityText(p.sample))))return "CIG já associado a outra identificação; revisão documental necessária.";if(!same&&((suffix(p.ring)&&suffix(q.ring)===suffix(p.ring))||(identityText(q.ring)&&identityText(q.ring)===identityText(p.ring))||matchFullRingForLookup(documentedProfileIdentity(q)?.ring,p.ring)||Boolean(documentedProfileIdentity(q)&&suffix(documentedProfileIdentity(q)?.ring)&&suffix(documentedProfileIdentity(q)?.ring)===suffix(p.ring))))return "Colisão de anilha: "+q.cig;if(!same&&identityText(p.sample)&&identityText(q.sample)===identityText(p.sample))return "Colisão de amostra: "+q.cig;}
  return null;
 }
 export function compareLocus(c:unknown,f:unknown,m?:unknown){if(!pairValid(c)||!pairValid(f)||(m!==undefined&&!pairValid(m)))return "inconclusive" as const;const ch=c as string[],fa=f as string[],mo=m as string[]|undefined;return (mo?((mo.includes(ch[0])&&fa.includes(ch[1]))||(mo.includes(ch[1])&&fa.includes(ch[0]))):ch.some(a=>fa.includes(a)))?"compatible" as const:"incompatible" as const}
@@ -96,6 +96,23 @@ export function matchFullRingForLookup(a:unknown,b:unknown):boolean {
  const key=(v:unknown)=>identityText(v).replace(/\b(\d),0\b/g,"$1.0").replace(/\s+/g," ");
  const l=key(a),r=key(b);
  return l.length>=5&&/\d/.test(l)&&/[^\d\s]/.test(l)&&l===r;
+}
+
+// Only archive-backed, individually reviewed aliases may bridge an incomplete
+// printed ring. Neither the source ring nor the molecular record is changed.
+export function documentedProfileIdentity(p:any):{ring:string;name:string}|null {
+ const a=p?.identityAudit,t=p?.verifiedPlantelRing;
+ if(!historicalIdentity(p)||a?.status!=="documented_match"||a.allelesChecked!==15||
+  typeof t!=="string"||!identityText(a.plantelName)||!identityText(a.evidence)||
+  !identityText(a.sample)||identityText(a.sample)!==identityText(p.sample)||
+  !matchFullRingForLookup(a.sourceRing,p.ring))return null;
+ const clean=(v:string)=>identityText(v).replace(/(\d),0\b/g,"$1.0").replace(/\s+/g," ");
+ const source=clean(p.ring),target=clean(t);
+ const aaa=(v:string)=>v.match(/^(?:AAA SP 3\.0|SP 3\.0 AAA) (\d{6})$/)?.[1];
+ const jcg=(v:string,print=false)=>v.match(print?/^JCG(?: SP)?(?: 3\.0)? (\d{2}\/\d{2} \d{3})$/:/^JCG(?: SP)? 3\.0 (\d{2}\/\d{2} \d{3})$/)?.[1];
+ const serial=aaa(target),series=jcg(target);
+ if(!(serial&&serial===aaa(source.replace(/ DO APOLO$/,""))||series&&series===jcg(source,true)))return null;
+ return {ring:t,name:a.plantelName};
 }
 
 // Exploratory comparisons use the recorded values independently of documentary

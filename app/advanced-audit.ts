@@ -1,4 +1,4 @@
-import {markers, evidenceConflicts, matchFullRingForLookup, observedAlleles} from "./cig-validation";
+import {markers, evidenceConflicts, matchFullRingForLookup, documentedProfileIdentity, observedAlleles} from "./cig-validation";
 import {type Profile,type Dash, type ExternalReference, referenceProfiles,estimateFrequencies,sameBird,knownSex,ageAtBirthDays,reconstructed,validProfileBank} from "./parentage-statistics";
 export type Bird={name:string;ring:string;father:string;mother:string;sex?:string;birth?:string;status?:string};
 type Freq=Record<string,number>;
@@ -31,10 +31,13 @@ export function resolveBird(b:Bird|undefined,bank:Profile[]){
  if(!b||!b.ring||b.ring==="Registro histórico")return {profile:null,reason:"Anilha não cadastrada"};
  const exact=bank.filter(p=>matchFullRingForLookup(p.ring,b.ring)||matchFullRingForLookup(p.sourceRing,b.ring));
  const canon=canonicalRing(b.ring);
- const matches=bank.filter(p=>exact.includes(p)||!!canon&&[p.ring,p.sourceRing].some(r=>canonicalRing(r)===canon));
+ const aliasMatches=bank.filter(p=>{const a=documentedProfileIdentity(p);return a&&(matchFullRingForLookup(a.ring,b.ring)||!!canon&&canonicalRing(a.ring)===canon)});
+ const matches=bank.filter(p=>exact.includes(p)||aliasMatches.includes(p)||!!canon&&[p.ring,p.sourceRing].some(r=>canonicalRing(r)===canon));
+ if(aliasMatches.some(p=>n(documentedProfileIdentity(p)!.name)!==n(b.name)))return {profile:null,reason:"Nome diverge do vínculo documental"};
  if(!matches.length)return {profile:null,reason:"CIG não localizado por anilha completa"};
  if(matches.some(p=>!usableIdentity(bank,p))||!matches.every(p=>sameBird(matches[0],p)))return {profile:null,reason:"Identidade ou exame conflitante/reconstruído"};
- return {profile:matches[0],reason:exact.includes(matches[0])?"Anilha completa":"Anilha normalizada (mesma série/ano; conferir grafia no laudo)"};
+ const selected=aliasMatches[0]||matches[0];
+ return {profile:selected,reason:aliasMatches.includes(selected)?"Vínculo documental conferido":exact.includes(selected)?"Anilha completa":"Anilha normalizada (mesma série/ano; conferir grafia no laudo)"};
 }
 export function resolveParent(name:string,birds:Bird[],bank:Profile[]){
  if(!name)return {profile:null,reason:"Genitor não informado"};

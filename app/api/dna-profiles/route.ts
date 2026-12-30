@@ -35,7 +35,7 @@ async function readProfiles(r:Request){
  const key=(p:any)=>typeof p?.cig==="string"?p.cig.trim().toLowerCase():"";
  for(const p of archive.profiles){const id=key(p);if(!id||merged.has(id))return {status:502,profiles:[]};merged.set(id,p);}
  for(const raw of live.profiles){
-  const p=raw as any,id=key(p);if(!id)return {status:502,profiles:[]};
+  const p={...(raw as any)};delete p.verifiedPlantelRing;delete p.identityAudit;const id=key(p);if(!id)return {status:502,profiles:[]};
   const historical=merged.get(id);
   const sameIdentity=historical&&(matchFullRingForLookup(historical.ring,p.ring)||(historical.sample&&p.sample&&String(historical.sample).trim().toUpperCase()===String(p.sample).trim().toUpperCase()));
   const same=sameIdentity&&Object.keys(historical.alleles||{}).length===15&&Object.keys(p.alleles||{}).length===15&&Object.keys(historical.alleles).every(m=>Array.isArray(historical.alleles[m])&&Array.isArray(p.alleles[m])&&JSON.stringify([...historical.alleles[m]].sort())===JSON.stringify([...p.alleles[m]].sort()));
@@ -56,6 +56,7 @@ export async function GET(r:Request){
 export async function PUT(r:Request){
  if(isolatedRequest())return isolationDenied();
  let p:any;try{p=await r.json()}catch{return Response.json({error:"JSON inválido"},{status:400})}
+ if(p&&typeof p==="object"&&("verifiedPlantelRing" in p||"identityAudit" in p))return Response.json({error:"Vínculo documental reservado à auditoria do acervo."},{status:400});
  const invalid=validateNewProfile(p);if(invalid)return Response.json({error:invalid},{status:400});
  try{const old=await readProfiles(r);if(old.status!==200)return Response.json({error:"Não foi possível verificar colisões"},{status:old.status});
  const conflict=validateNewProfile(p,old.profiles);if(conflict)return Response.json({error:conflict},{status:409});

@@ -4,6 +4,7 @@ import { markers as dnaMarkers, suffix, validate, validateNewProfile, pairValid,
 import { useEffect, useMemo, useState } from "react";
 import { downloadDnaReport } from "./dna-report-pdf";
 import AdvancedAudit from "./advanced-audit-panel";
+import {resolveBird} from "./advanced-audit";
 import ParentageStatistics, {CandidateSearch,TrioStatisticsSummary,JointStatistics} from "./parentage-statistics-panel";
 import { sameBird, profileMatches, validProfileBank, enrichMetadata, type Settings as ParentageSettings } from "./parentage-statistics";
 import { appFetch, previewMode, previewToken } from "./preview-client";
@@ -363,7 +364,7 @@ function BirdDetail({birds,name,go,setMale,setFemale,setPedigreeTarget}:{birds:B
  const b=findBird(name,birds)||birds.find(isBreedable);if(!b)return null;
  const prod=productionSummary(b.name),quality=pedigreeQuality(b,birds),merit=birdMerit(b);
  const [dnaProfile,setDnaProfile]=useState<DNAProfile|null>(null),[dnaOpen,setDnaOpen]=useState(false);
- useEffect(()=>{let active=true;setDnaProfile(null);setDnaOpen(false);appFetch("/api/dna-profiles",{headers:apiHeaders()}).then(r=>r.ok?r.json():{profiles:[]}).then(d=>{const matches=(d.profiles||[]).filter((p:DNAProfile)=>matchFullRingForLookup(p.ring,b.ring)&&(!p.sourceRing||matchFullRingForLookup(p.ring,p.sourceRing)));if(active)setDnaProfile(matches.length===1?matches[0]:null)}).catch(()=>{});return()=>{active=false}},[b.name,b.ring]);
+ useEffect(()=>{let active=true;setDnaProfile(null);setDnaOpen(false);appFetch("/api/dna-profiles",{headers:apiHeaders()}).then(r=>r.ok?r.json():{profiles:[]}).then(d=>{const profiles=d.profiles;const match=validProfileBank(profiles)?resolveBird(b,profiles).profile:null;if(active)setDnaProfile(match?(profiles as DNAProfile[]).find(p=>p.cig===match.cig)||null:null)}).catch(()=>{});return()=>{active=false}},[b.name,b.ring]);
  const mates=birds.filter(x=>isActive(x)&&x.sex!==b.sex).map(x=>{const male=b.sex==="Macho"?b:x,female=b.sex==="Fêmea"?b:x;return{bird:x,...pairRating(male,female,birds)}}).filter(x=>!x.result.relationshipType).sort((a,c)=>c.score-a.score||a.result.F-c.result.F).slice(0,5);
  const diagnose=(mate:BirdRow)=>{if(b.sex==="Macho"){setMale(b.name);setFemale(mate.name)}else{setMale(mate.name);setFemale(b.name)}go("Calculadora genética")};
  return <><Title tag="FICHA INDIVIDUAL" title={b.name} text="Prontuário genealógico, produtivo e genético da ave."/>

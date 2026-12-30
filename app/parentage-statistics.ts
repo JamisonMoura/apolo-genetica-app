@@ -1,5 +1,6 @@
+import {documentedProfileIdentity} from "./cig-validation";
 const markers=["Oa2","Oa7","Oa26","Oa35","UN5","UN7","UN10","UN13","UN14","UN15","UN19","UN21","UN30","UN34","UN38"] as const;
-export type Profile = {cig:string;name:string;ring:string;sex?:string;sample?:string;birthPrinted?:string;birthRegistered?:string;metadataWarning?:string;notes?:string;sourceRing?:string;alleles:Record<string,[string,string]>};
+export type Profile = {cig:string;name:string;ring:string;sex?:string;sample?:string;birthPrinted?:string;birthRegistered?:string;metadataWarning?:string;notes?:string;sourceRing?:string;sourceFile?:string;historicalId?:number;verifiedPlantelRing?:string;identityAudit?:unknown;alleles:Record<string,[string,string]>};
 export type Dash = "unknown" | "homo";
 export type Alternative = "unrelated" | "sibling";
 export type ExternalReference={source:string;frequencies:Record<string,Record<string,number>>;mutationRates?:Record<string,number>};
@@ -14,10 +15,11 @@ function ringKey(v:unknown){
  // Never identify a bird by a bare serial, name, or birth date.
  return /[A-Z]/.test(k)&&/\d/.test(k)?k.replace(/\s/g,""):"";
 }
+const profileRingKeys=(p:Profile)=>[...new Set([ringKey(p.ring),ringKey(documentedProfileIdentity(p)?.ring)].filter(Boolean))];
 export function sameBird(a:Profile|undefined,b:Profile|undefined){
  if(!a||!b)return false;
- const x=identity(a.cig),y=identity(b.cig), ar=ringKey(a.ring),br=ringKey(b.ring),as=identity(a.sample),bs=identity(b.sample);
- return Boolean(x&&x===y||ar&&ar===br||as&&as===bs);
+ const x=identity(a.cig),y=identity(b.cig), ar=profileRingKeys(a),br=profileRingKeys(b),as=identity(a.sample),bs=identity(b.sample);
+ return Boolean(x&&x===y||ar.some(k=>br.includes(k))||as&&as===bs);
 }
 export function formatProbability(v:number|null,digits=6){
  if(v===null||!Number.isFinite(v)||v<0||v>1)return "—";
@@ -58,7 +60,7 @@ export function validProfileBank(value:unknown):value is Profile[]{
 export function profileMatches(p:Profile,query:string){
  const normal=(v:unknown)=>identity(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Z0-9]/g,"");
  const q=normal(query);
- const fields=[p.name,p.ring,p.cig,p.sample];
+ const alias=documentedProfileIdentity(p);const fields=[p.name,p.ring,p.cig,p.sample,alias?.name,alias?.ring];
  if(!q||fields.some(v=>normal(v).includes(q)))return true;
  // A anilha pode ser grafada AAA SP 3.0 ou SP 3,0 AAA; compare também os termos sem depender da ordem.
  const tokens=query.trim().split(/\s+/).map(normal).filter(Boolean);
@@ -70,7 +72,7 @@ const signature=(p:Profile)=>markers.map(m=>observed(p,m).sort().join("/")).join
 // Same biological identity: keep a single concordant examination; quarantine conflicts.
 export function referenceProfiles(profiles:Profile[],excluded:Set<string>){
  const groups:Profile[][]=[];const index=new Map<string,Profile[]>();
- const keys=(p:Profile)=>[identity(p.cig)&&"c:"+identity(p.cig),ringKey(p.ring)&&"r:"+ringKey(p.ring),identity(p.sample)&&"s:"+identity(p.sample)].filter(Boolean);
+ const keys=(p:Profile)=>[identity(p.cig)&&"c:"+identity(p.cig),...profileRingKeys(p).map(k=>"r:"+k),identity(p.sample)&&"s:"+identity(p.sample)].filter(Boolean);
  for(const p of profiles){
   const hits=[...new Set(keys(p).map(k=>index.get(k)).filter((x):x is Profile[]=>Boolean(x)))];
   const merged=[p,...hits.flat()];for(const g of hits)groups.splice(groups.indexOf(g),1);groups.push(merged);for(const q of merged)for(const k of keys(q))index.set(k,merged);
@@ -130,10 +132,11 @@ export function selectFrequencies(local:Frequencies,s:Settings):Frequencies{
 }
 export function enrichMetadata<T extends Profile>(profiles:T[],birds:{name:string;ring:string;sex:string;birth?:string}[]):T[]{
  const index=new Map<string,typeof birds>();for(const b of birds){const k=ringKey(b.ring);if(k)index.set(k,[...(index.get(k)||[]),b]);}
- return profiles.map(p=>{const k=ringKey(p.ring),matches=index.get(k)||[];if(matches.length!==1)return p;const b=matches[0];const warnings:string[]=[];
+ return profiles.map(p=>{const alias=documentedProfileIdentity(p),normalizeName=(v:unknown)=>identity(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+ const matches=[...new Set([...(index.get(ringKey(p.ring))||[]),...(alias?(index.get(ringKey(alias.ring))||[]).filter(b=>normalizeName(b.name)===normalizeName(alias.name)):[])])];if(matches.length!==1)return p;const b=matches[0];const warnings:string[]=[];
  if(p.sex&&knownSex(p)!==knownSex({...p,sex:b.sex}))warnings.push("Sexo cadastrado diverge do certificado");
  if(birthKey(p.birthPrinted)&&birthKey(b.birth)&&birthKey(p.birthPrinted)!==birthKey(b.birth))warnings.push("Nascimento do plantel diverge do certificado");
- return {...p,name:(!p.name||p.name===p.ring||p.name==="Não informado")?b.name:p.name,sex:p.sex||b.sex,birthRegistered:birthKey(b.birth)?b.birth:undefined,metadataWarning:warnings.join("; ")||undefined};});
+ return {...p,name:(alias&&normalizeName(b.name)===normalizeName(alias.name)||!p.name||p.name===p.ring||p.name==="Não informado")?b.name:p.name,sex:p.sex||b.sex,birthRegistered:birthKey(b.birth)?b.birth:undefined,metadataWarning:warnings.join("; ")||undefined};});
 }
 export function calibrationActive(s:Settings){return s.calibration==="unigenPartial"&&s.dash==="homo"&&s.alternative==="unrelated"&&s.mutationMethod==="exclusion"}
 export function partiallyCalibratedFrequencies(local:Frequencies):Frequencies{
