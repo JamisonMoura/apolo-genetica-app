@@ -1,6 +1,6 @@
 type Field={label:string;value:string;detail?:string};
 type Stats={assessment?:string;subject:string;context:string;settings:string;metrics:Field[];fixed:string;warningTitle:string;warning:string;sensitivity:string[][];indices:string[][];methodology:string};
-export type DnaReport={birds:Field[];summary:Field[];comparison:string[][];verdict:string;interpretation:string;stats?:Stats;additionalStats?:Stats[];note:string};
+export type DnaReport={birds:Field[];summary:Field[];comparison:string[][];verdict:string;interpretation:string;stats?:Stats;additionalStats?:Stats[];joint?:{context:string;summary:string;table:string[][];warning:string};note:string};
 const tidy=(s:string)=>s.replace(/\s+/g," ").trim();
 const val=(el:Element|null|undefined)=>tidy(el?.textContent||"");
 const tableRows=(el:Element|null)=>el?Array.from(el.querySelectorAll("tr")).map(r=>Array.from(r.querySelectorAll("th,td")).map(val)):[];
@@ -8,8 +8,8 @@ function reportData(root:HTMLElement):DnaReport{
  const birds=Array.from(root.querySelectorAll(".dna-report-ident > div")).map(e=>({label:val(e.querySelector("span")),value:val(e.querySelector("b")),detail:val(e.querySelector("small"))}));
  const summary=Array.from(root.querySelectorAll(".dna-report-summary > div")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("b")),detail:val(e.querySelectorAll("small")[1])}));
  const analyses=Array.from(root.querySelectorAll("[data-pdf-stats]")).map(st=>{const alert=st.querySelector("[data-pdf-alert]");return {assessment:val(st.querySelector("[data-pdf-assessment]")),subject:val(st.querySelector("[data-pdf-subject]")),context:val(st.querySelector("[data-pdf-context]")),settings:val(st.querySelector("[data-pdf-settings]")),metrics:Array.from(st.querySelectorAll("[data-pdf-metric]")).map(e=>({label:val(e.querySelector("small")),value:val(e.querySelector("div"))})),fixed:val(st.querySelector("[data-pdf-fixed]")),warningTitle:val(alert?.querySelector("b")),warning:val(alert?.querySelector("p")),sensitivity:tableRows(alert?.querySelector("table")||null),indices:tableRows(st.querySelector("details table")),methodology:val(st.querySelector("details p"))};});
- const [stats,...additionalStats]=analyses;
- return {birds,summary,comparison:tableRows(root.querySelector(":scope > table")),verdict:val(root.querySelector(".dna-report-conclusion h2")),interpretation:val(root.querySelector(".dna-report-conclusion p")),stats,additionalStats,note:val(root.querySelector("footer p"))};
+ const [stats,...additionalStats]=analyses;const j=root.querySelector("[data-pdf-joint]");const joint=j?{context:val(j.querySelector("[data-joint-context]")),summary:val(j.querySelector("[data-joint-summary]")),table:tableRows(j.querySelector("[data-joint-table]")),warning:val(j.querySelector("[data-joint-warning]"))}:undefined;
+ return {birds,summary,comparison:tableRows(root.querySelector(":scope > table")),verdict:val(root.querySelector(".dna-report-conclusion h2")),interpretation:val(root.querySelector(".dna-report-conclusion p")),stats,additionalStats,joint,note:val(root.querySelector("footer p"))};
 }
 type Logo={width:number;height:number;hex:string};
 function getLogo(root:HTMLElement):Logo|undefined{
@@ -60,6 +60,7 @@ export function buildDnaPdf(data:DnaReport,logo?:Logo):Uint8Array{
  const n=data.comparison[0]?.length||0;
  table(data.comparison,n===5?[.13,.19,.19,.19,.30]:[.16,.25,.25,.34],9.2,"Comparação dos 15 marcadores",n-1);
  title("Interpretação técnica");paragraph(data.interpretation,9.0);
+ if(data.joint){start("Filiação conjunta do casal","Quatro hipóteses");paragraph(data.joint.context);paragraph(data.joint.summary);table(data.joint.table,[.65,.35],9,"Hipóteses de filiação");paragraph(data.joint.warning);}
  // Statistical details remain separate from the primary result.
  if(analyses.length){for(const st of analyses){
  start(analyses.length>1?(/maternidade/i.test(st.subject)?"Análise de maternidade":"Análise de paternidade"):"Análise estatística",st.subject||"Estimativa experimental de parentesco");
