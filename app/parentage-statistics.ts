@@ -2,7 +2,7 @@ const markers=["Oa2","Oa7","Oa26","Oa35","UN5","UN7","UN10","UN13","UN14","UN15"
 export type Profile = {cig:string;name:string;ring:string;sex?:string;sample?:string;birthPrinted?:string;alleles:Record<string,[string,string]>};
 export type Dash = "unknown" | "homo";
 export type Alternative = "unrelated" | "sibling";
-export type Settings = {dash:Dash;mutation:number;alternative:Alternative;mutationMethod?:"transmission"|"exclusion"};
+export type Settings = {dash:Dash;mutation:number;alternative:Alternative;mutationMethod?:"transmission"|"exclusion";calibration?:"local"|"unigenPartial"};
 type Freq = Record<string,number>;
 type Frequencies = Record<string,Freq>;
 type Pair = string[];
@@ -78,6 +78,40 @@ export function estimateFrequencies(profiles:Profile[], excluded:Set<string>,das
  }
  return out;
 }
+// Partial, experimental frequency constraints inferred from rounded per-locus LR
+// in Unigen reports 192137 (duo) and 428747 (trio), assuming HWE, unrelated
+// alternative and single recorded alleles as homozygotes. Not the lab frequency table.
+const partialReference:Record<string,Freq>={
+ Oa2:{"28":.25/.459,"38":.5/3}, Oa7:{"58":.5/2.647},
+ Oa35:{"383":.5/22.523,"263":.5/25},
+ UN5:{"40":1/6,"20":1/3}, UN7:{"25":1/1.07,"20":.5/25},
+ UN10:{"20":.25/.75}, UN13:{"25":1/1.233},
+ UN14:{"20":.5/1.216,"30":.5/15}, UN15:{"15":.5/1.875},
+ UN19:{"45":(.25/2.045+.5/4.091)/2}, UN21:{"30":.25/1.016},
+ UN30:{"95":.25/3.75,"135":1/10}, UN34:{"80":.5/.682,"60":.5/3.462},
+ UN38:{"120":.25/22.5,"435":.5/2.004}
+};
+export function calibrationActive(s:Settings){return s.calibration==="unigenPartial"&&s.dash==="homo"&&s.alternative==="unrelated"&&s.mutationMethod==="exclusion"}
+export function partiallyCalibratedFrequencies(local:Frequencies):Frequencies{
+ const out={...local};
+ for(const [m,anchors] of Object.entries(partialReference)){
+  const p=local[m]||{}, remainder=Object.entries(p).filter(([k])=>!(k in anchors));
+  const sum=remainder.reduce((a,[,v])=>a+v,0), fixed=Object.values(anchors).reduce((a,v)=>a+v,0);
+  if(sum>0&&fixed<1)out[m]=Object.fromEntries([...remainder.map(([k,v])=>[k,v*(1-fixed)/sum] as [string,number]),...Object.entries(anchors)]);
+ }
+ return out;
+}
+// These are observed mutation indices, not mutation rates. Apply only when
+// the exact locus and transmitted-genotype scenario match the source report.
+function empiricalMutationLR(marker:string,child:Pair,candidate:Pair,fixed:Pair,hasFixed:boolean):number|undefined{
+ const key=(a:Pair)=>{const x=a.length===1?[a[0],a[0]]:a;return x.slice().sort().join("/")};
+ const a=key(child),b=key(candidate),c=key(fixed);
+ if(!hasFixed&&marker==="Oa26"&&a==="68/68"&&b==="48/48")return .235;
+ if(hasFixed&&marker==="Oa26"&&a==="83/83"&&b==="28/28"&&c==="68/83")return .230;
+ if(hasFixed&&marker==="Oa7"&&a==="68/73"&&b==="68/68"&&c==="68/78")return .198;
+ return undefined;
+}
+
 const prob=(f:Freq,a:string)=>f[a]||0;
 const mix=(x:Freq,y:Freq,w:number):Freq=>Object.fromEntries(Object.keys(y).map(a=>[a,w*prob(x,a)+(1-w)*prob(y,a)]));
 function gametes(a:Pair,p:Freq,dash:Dash):Freq{
@@ -122,6 +156,8 @@ export function locusPE(p:Freq,trio:boolean):number{
 }
 export function score(child:Profile,candidate:Profile,fixed:Profile|undefined,freq:Frequencies,s:Settings){
  const useExclusion=s.mutationMethod==="exclusion";
+ const calibrated=calibrationActive(s);
+ if(calibrated)freq=partiallyCalibratedFrequencies(freq);
  const baseSettings={...s,mutation:0};
  const preliminary=markers.map(m=>{
   const a=observed(child,m), b=observed(candidate,m), c=fixed?observed(fixed,m):[];
@@ -141,14 +177,15 @@ export function score(child:Profile,candidate:Profile,fixed:Profile|undefined,fr
  const rows=preliminary.map(r=>{
   const p=freq[r.marker]||{};
   const adjusted=canAdjust&&r.baseLR===0&&r.pe>0&&s.mutation<r.pe;
-  const lr=useExclusion?(adjusted?s.mutation/r.pe:r.baseLR):locusLR(r.child,r.candidate,r.fixed,p,s);
+  const empirical=adjusted&&calibrated?empiricalMutationLR(r.marker,r.child,r.candidate,r.fixed,Boolean(fixed)):undefined;
+  const lr=useExclusion?(adjusted?(empirical??s.mutation/r.pe):r.baseLR):locusLR(r.child,r.candidate,r.fixed,p,s);
   if(lr!==null){used++;if(lr===0)zero=true;else log10+=Math.log10(lr)}
-  return {...r,lr,adjusted,mutationConsidered:adjusted||(!useExclusion&&s.mutation>0&&r.baseLR===0&&lr!==null&&lr>0)};
+  return {...r,lr,adjusted,empiricalMutation:empirical!==undefined,mutationConsidered:adjusted||(!useExclusion&&s.mutation>0&&r.baseLR===0&&lr!==null&&lr>0)};
  });
  const log=used&&!(useExclusion&&fixedConflicts.length)?(zero?-Infinity:log10):null;
  const icp=log===null?null:10**log;
  const pp=icp===null?null:icp/(1+icp);
- return {rows,used,usedTrio:rows.filter(r=>r.conditional&&r.lr!==null).length,usedDuo:rows.filter(r=>!r.conditional&&r.lr!==null).length,log10:log,icp,pp,divergenceCount,fixedConflicts,mutationLoci:rows.filter(r=>r.mutationConsidered).map(r=>r.marker)};
+ return {rows,used,calibrated,frequenciesUsed:freq,usedTrio:rows.filter(r=>r.conditional&&r.lr!==null).length,usedDuo:rows.filter(r=>!r.conditional&&r.lr!==null).length,log10:log,icp,pp,divergenceCount,fixedConflicts,mutationLoci:rows.filter(r=>r.mutationConsidered).map(r=>r.marker)};
 }
 export function combinedPE(freq:Frequencies,trio:boolean){
  return 1-markers.reduce((acc,m)=>acc*(1-locusPE(freq[m]||{},trio)),1);
