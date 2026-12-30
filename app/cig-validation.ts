@@ -64,10 +64,16 @@ export function extractCertificateSample(raw:string):string {
 
 // Comparison evidence only: a blank denotes an unknown allele, not a homozygous call.
 // Report a contradiction only if no possible transmission explains the observations.
-export function compareEvidenceLocus(c:unknown,f:unknown,m?:unknown){
+// A single recorded allele may be interpreted as presumptive homozygosity.
+export type EvidenceDash = "unknown"|"homo";
+function interpretEvidencePair(pair:string[],dash:EvidenceDash):string[]{
+ const known=pair.filter(Boolean);
+ return dash==="homo"&&known.length===1?[known[0],known[0]]:pair;
+}
+export function compareEvidenceLocus(c:unknown,f:unknown,m?:unknown,dash:EvidenceDash="unknown"){
  const valid=(v:unknown):v is string[]=>Array.isArray(v)&&v.length===2&&v.every(x=>typeof x==="string"&&(x===""||(/^\d{1,3}$/.test(x)&&Number(x)>0)));
  if(!valid(c)||!valid(f)||(m!==undefined&&!valid(m)))return "inconclusive" as const;
- const ch=c,fa=f,mo=m as string[]|undefined;
+ const ch=interpretEvidencePair(c,dash),fa=interpretEvidencePair(f,dash),mo=m===undefined?undefined:interpretEvidencePair(m as string[],dash);
  const known=(p:string[],a:string)=>p.includes(a);
  const possible=(p:string[],a:string)=>a===""||known(p,a)||p.includes("");
  if(!mo){
@@ -103,12 +109,13 @@ export function observedAlleles(p:any){
 }
 
 // Descriptive evidence is intentionally separate from the original comparison and LR.
-export function describeLocusEvidence(c:unknown,f:unknown,m?:unknown,role:"father"|"mother"="father") {
- const basic=compareEvidenceLocus(c,f,m);
+export function describeLocusEvidence(c:unknown,f:unknown,m?:unknown,role:"father"|"mother"="father",dash:EvidenceDash="unknown") {
+ const basic=compareEvidenceLocus(c,f,m,dash);
  const label=(kind:"compatible"|"partial"|"incompatible"|"missing",text:string)=>({kind,text});
  if(basic==="incompatible")return label("incompatible","Divergência genética");
  const obs=(v:unknown)=>Array.isArray(v)?v.filter((x):x is string=>typeof x==="string"&&/^\d{1,3}$/.test(x)&&Number(x)>0):[];
- const ch=obs(c),fa=obs(f),mo=obs(m);
+ const observed=(v:unknown)=>interpretEvidencePair(obs(v),dash);
+ const ch=observed(c),fa=observed(f),mo=observed(m);
  if(!ch.length||(!fa.length&&!mo.length))return label("missing","Dados ausentes");
  const pf=ch.some(a=>fa.includes(a)),pm=ch.some(a=>mo.includes(a));
  if(m===undefined){
