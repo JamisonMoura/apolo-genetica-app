@@ -110,8 +110,9 @@ export function documentedProfileIdentity(p:any):{ring:string;name:string}|null 
  const source=clean(p.ring),target=clean(t);
  const aaa=(v:string)=>v.match(/^(?:AAA SP 3\.0|SP 3\.0 AAA) (\d{6})$/)?.[1];
  const jcg=(v:string,print=false)=>v.match(print?/^JCG(?: SP)?(?: 3\.0)? (\d{2}\/\d{2} \d{3})$/:/^JCG(?: SP)? 3\.0 (\d{2}\/\d{2} \d{3})$/)?.[1];
- const serial=aaa(target),series=jcg(target);
- if(!(serial&&serial===aaa(source.replace(/ DO APOLO$/,""))||series&&series===jcg(source,true)))return null;
+ const sis=(v:string,print=false)=>v.match(print?/^SISPASS(?: 3\.0)? ([A-Z]{2}\/[A-Z] \d{6})$/:/^SISPASS 3\.0 ([A-Z]{2}\/[A-Z] \d{6})$/)?.[1];
+ const serial=aaa(target),series=jcg(target),sisId=sis(target);
+ if(!(serial&&serial===aaa(source.replace(/ DO APOLO$/,""))||series&&series===jcg(source,true)||sisId&&sisId===sis(source,true)))return null;
  return {ring:t,name:a.plantelName};
 }
 
