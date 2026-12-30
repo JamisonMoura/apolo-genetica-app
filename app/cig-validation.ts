@@ -131,3 +131,9 @@ export function describeLocusEvidence(c:unknown,f:unknown,m?:unknown,role:"fathe
  }
  return label("partial",pf||pm?"Compatibilidade parcial":"Sem alelo comum observado");
 }
+
+// Count observed incompatibilities independently from the conditional LR model.
+export function evidenceConflicts(child:any,candidate:any,fixed:any|undefined,dash:EvidenceDash):string[]{
+ const c=observedAlleles(child),a=observedAlleles(candidate),f=fixed?observedAlleles(fixed):undefined;
+ return markers.filter(m=>compareEvidenceLocus(c[m],a[m],f?.[m],dash)==="incompatible");
+}

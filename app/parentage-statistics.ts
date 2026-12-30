@@ -153,3 +153,11 @@ export function score(child:Profile,candidate:Profile,fixed:Profile|undefined,fr
 export function combinedPE(freq:Frequencies,trio:boolean){
  return 1-markers.reduce((acc,m)=>acc*(1-locusPE(freq[m]||{},trio)),1);
 }
+
+// Search triage is independent of LR: weak statistical evidence is not a genetic exclusion.
+export function passesEvidenceTriage(x:{conflicts:number;shared:number;used:number;icp:number|null},available:number,refined:boolean,includeExcluded:boolean){
+ if(!includeExcluded&&x.conflicts>=3)return false;
+ if(!refined)return true;
+ if(x.used<12||x.shared+x.conflicts<Math.max(12,available-1))return false;
+ return includeExcluded||x.conflicts>0||(x.icp!==null&&x.icp>1);
+}
