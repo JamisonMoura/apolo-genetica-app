@@ -1,4 +1,4 @@
-import { validateNewProfile } from "../../cig-validation";
+import { validateNewProfile, matchFullRingForLookup } from "../../cig-validation";
 const SUPABASE_URL=process.env.APOLO_DNA_SUPABASE_URL || "https://rxetfbsvnyzdcyuzhmfi.supabase.co";
 const SUPABASE_KEY="sb_publishable_EffrEgdpf9_YxTAySUnCqA_p5Bu_Q7p";
 // Defense in depth: never rely solely on the Next.js proxy to isolate this route.
@@ -37,10 +37,11 @@ async function readProfiles(r:Request){
  for(const raw of live.profiles){
   const p=raw as any,id=key(p);if(!id)return {status:502,profiles:[]};
   const historical=merged.get(id);
-  const same=historical&&Object.keys(historical.alleles||{}).length===15&&Object.keys(p.alleles||{}).length===15&&Object.keys(historical.alleles).every(m=>JSON.stringify(historical.alleles[m])===JSON.stringify(p.alleles[m]));
+  const sameIdentity=historical&&(matchFullRingForLookup(historical.ring,p.ring)||(historical.sample&&p.sample&&String(historical.sample).trim().toUpperCase()===String(p.sample).trim().toUpperCase()));
+  const same=sameIdentity&&Object.keys(historical.alleles||{}).length===15&&Object.keys(p.alleles||{}).length===15&&Object.keys(historical.alleles).every(m=>Array.isArray(historical.alleles[m])&&Array.isArray(p.alleles[m])&&JSON.stringify([...historical.alleles[m]].sort())===JSON.stringify([...p.alleles[m]].sort()));
   if(same){
    const enriched={...historical,...p};
-   for(const field of ["sex","birthPrinted","sourceRing","sourceFile","page","historicalId","review"]){if(p[field]===undefined||p[field]===null||p[field]==="")enriched[field]=historical[field];}
+   for(const field of ["sex","birthPrinted","sourceRing","sourceFile","page","historicalId","review"]){if(p[field]===undefined||p[field]===null||p[field]===""){if(field!=="review"||Object.keys(historical.alleles).every(m=>JSON.stringify(historical.alleles[m])===JSON.stringify(p.alleles[m])))enriched[field]=historical[field];}}
    if(!p.name||p.name==="Não informado")enriched.name=historical.name||p.name;
    merged.set(id,enriched);
   }else merged.set(id,p);

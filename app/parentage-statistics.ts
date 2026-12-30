@@ -1,8 +1,9 @@
 const markers=["Oa2","Oa7","Oa26","Oa35","UN5","UN7","UN10","UN13","UN14","UN15","UN19","UN21","UN30","UN34","UN38"] as const;
-export type Profile = {cig:string;name:string;ring:string;sex?:string;sample?:string;birthPrinted?:string;alleles:Record<string,[string,string]>};
+export type Profile = {cig:string;name:string;ring:string;sex?:string;sample?:string;birthPrinted?:string;birthRegistered?:string;metadataWarning?:string;notes?:string;sourceRing?:string;alleles:Record<string,[string,string]>};
 export type Dash = "unknown" | "homo";
 export type Alternative = "unrelated" | "sibling";
-export type Settings = {dash:Dash;mutation:number;alternative:Alternative;mutationMethod?:"transmission"|"exclusion";calibration?:"local"|"unigenPartial"};
+export type ExternalReference={source:string;frequencies:Record<string,Record<string,number>>;mutationRates?:Record<string,number>};
+export type Settings = {reference?:ExternalReference;dash:Dash;mutation:number;alternative:Alternative;mutationMethod?:"transmission"|"exclusion";calibration?:"local"|"unigenPartial"|"external"};
 type Freq = Record<string,number>;
 type Frequencies = Record<string,Freq>;
 type Pair = string[];
@@ -35,7 +36,7 @@ export function birthKey(s:unknown){
  return d.getUTCFullYear()===year&&d.getUTCMonth()===month-1&&d.getUTCDate()===day?m.join(""):"";
 }
 export function ageAtBirthDays(p:Profile,child:Profile){
- const a=birthKey(p.birthPrinted),b=birthKey(child.birthPrinted);
+ const a=birthKey(p.birthRegistered)||birthKey(p.birthPrinted),b=birthKey(child.birthRegistered)||birthKey(child.birthPrinted);
  if(!a||!b)return null;
  const utc=(k:string)=>Date.UTC(Number(k.slice(0,4)),Number(k.slice(4,6))-1,Number(k.slice(6,8)));
  return (utc(b)-utc(a))/86400000;
@@ -64,12 +65,36 @@ export function profileMatches(p:Profile,query:string){
  return tokens.length>1&&fields.some(v=>tokens.every(t=>normal(v).includes(t)));
 }
 
+export const reconstructed=(p:Profile)=>/^REC[-_]/i.test(p.cig)||/\breconstru[ií]d[oa]\b/i.test(p.name);
+const signature=(p:Profile)=>markers.map(m=>observed(p,m).sort().join("/")).join("|");
+// Same biological identity: keep a single concordant examination; quarantine conflicts.
+export function referenceProfiles(profiles:Profile[],excluded:Set<string>){
+ const groups:Profile[][]=[];const index=new Map<string,Profile[]>();
+ const keys=(p:Profile)=>[identity(p.cig)&&"c:"+identity(p.cig),ringKey(p.ring)&&"r:"+ringKey(p.ring),identity(p.sample)&&"s:"+identity(p.sample)].filter(Boolean);
+ for(const p of profiles){
+  const hits=[...new Set(keys(p).map(k=>index.get(k)).filter((x):x is Profile[]=>Boolean(x)))];
+  const merged=[p,...hits.flat()];for(const g of hits)groups.splice(groups.indexOf(g),1);groups.push(merged);for(const q of merged)for(const k of keys(q))index.set(k,merged);
+ }
+ const excludedIds=new Set([...excluded].map(identity));
+ let duplicates=0,conflicting=0,reconstructedCount=0;
+ const unique:Profile[]=[];
+ for(const group of groups){
+  if(group.some(p=>excludedIds.has(identity(p.cig))))continue;
+  const observedGroup=group.filter(p=>!reconstructed(p)); reconstructedCount+=group.length-observedGroup.length;
+  if(!observedGroup.length)continue;
+  if(new Set(observedGroup.map(signature)).size>1){conflicting+=observedGroup.length;continue}
+  duplicates+=observedGroup.length-1;unique.push(observedGroup[0]);
+ }
+ return {profiles:unique,duplicates,conflicting,reconstructedCount};
+}
 export function estimateFrequencies(profiles:Profile[], excluded:Set<string>,dash:Dash):Frequencies{
+ const reference=referenceProfiles(profiles,excluded).profiles;
+ const support=profiles.filter(p=>!reconstructed(p)||excluded.has(p.cig));
  const out:Frequencies={};
  for(const m of markers){
   const counts:Freq={};let n=0;
-  for(const p of profiles){const a=observed(p,m);for(const v of a)if(!(v in counts))counts[v]=0;
-   if(excluded.has(p.cig))continue;
+  for(const p of support)for(const v of observed(p,m))if(!(v in counts))counts[v]=0;
+  for(const p of reference){const a=observed(p,m);
    const z=dash==="homo"&&a.length===1?[a[0],a[0]]:a;
    for(const v of z){counts[v]=(counts[v]||0)+1;n++}
   }
@@ -91,6 +116,25 @@ const partialReference:Record<string,Freq>={
  UN30:{"95":.25/3.75,"135":1/10}, UN34:{"80":.5/.682,"60":.5/3.462},
  UN38:{"120":.25/22.5,"435":.5/2.004}
 };
+export function parseReference(input:unknown):ExternalReference{
+ if(!input||typeof input!=="object")throw Error("Referência inválida.");
+ const r=input as ExternalReference;
+ if(typeof r.source!=="string"||!r.source.trim()||!r.frequencies||Object.keys(r.frequencies).length!==markers.length)throw Error("Informe a fonte e os 15 marcadores.");
+ for(const m of markers){const p=r.frequencies[m];if(!p||!Object.keys(p).length||Object.entries(p).some(([a,v])=>!/^([1-9]\d{0,2})$/.test(a)||!Number.isFinite(v)||v<=0||v>1)||Math.abs(Object.values(p).reduce((a,b)=>a+b,0)-1)>1e-6)throw Error("Frequências inválidas em "+m+" (devem somar 1).");}
+ if(r.mutationRates&&Object.entries(r.mutationRates).some(([m,v])=>!markers.some(x=>x===m)||!Number.isFinite(v)||v<0||v>.1))throw Error("Taxas de mutação inválidas (fração de 0 a 0,1).");
+ return r;
+}
+export function selectFrequencies(local:Frequencies,s:Settings):Frequencies{
+ if(s.calibration==="external"&&s.reference)return s.reference.frequencies;
+ return calibrationActive(s)?partiallyCalibratedFrequencies(local):local;
+}
+export function enrichMetadata<T extends Profile>(profiles:T[],birds:{name:string;ring:string;sex:string;birth?:string}[]):T[]{
+ const index=new Map<string,typeof birds>();for(const b of birds){const k=ringKey(b.ring);if(k)index.set(k,[...(index.get(k)||[]),b]);}
+ return profiles.map(p=>{const k=ringKey(p.ring),matches=index.get(k)||[];if(matches.length!==1)return p;const b=matches[0];const warnings:string[]=[];
+ if(p.sex&&knownSex(p)!==knownSex({...p,sex:b.sex}))warnings.push("Sexo cadastrado diverge do certificado");
+ if(birthKey(p.birthPrinted)&&birthKey(b.birth)&&birthKey(p.birthPrinted)!==birthKey(b.birth))warnings.push("Nascimento do plantel diverge do certificado");
+ return {...p,name:(!p.name||p.name===p.ring||p.name==="Não informado")?b.name:p.name,sex:p.sex||b.sex,birthRegistered:birthKey(b.birth)?b.birth:undefined,metadataWarning:warnings.join("; ")||undefined};});
+}
 export function calibrationActive(s:Settings){return s.calibration==="unigenPartial"&&s.dash==="homo"&&s.alternative==="unrelated"&&s.mutationMethod==="exclusion"}
 export function partiallyCalibratedFrequencies(local:Frequencies):Frequencies{
  const out={...local};
@@ -127,7 +171,7 @@ function childProbability(a:Pair,f:Freq,m:Freq,dash:Dash):number{
  return prob(f,x)*prob(m,y)+prob(f,y)*prob(m,x);
 }
 export function locusLR(child:Pair,candidate:Pair,fixed:Pair,p:Freq,s:Settings):number|null{
- if(!Object.keys(p).length||!child.length||!candidate.length)return null;
+ if(!Object.keys(p).length||!child.length||!candidate.length||[...child,...candidate,...fixed].some(a=>!(prob(p,a)>0)))return null;
  const g=gametes(candidate,p,s.dash), other=gametes(fixed,p,s.dash);
  const father=mix(g,p,1-s.mutation), mother=mix(other,p,1-s.mutation);
  const alt=s.alternative==="sibling"?mix(father,p,.5):p;
@@ -154,21 +198,30 @@ export function locusPE(p:Freq,trio:boolean):number{
  }
  return Math.max(0,Math.min(1,pe));
 }
+// Mendelian impossibility is a property of observed genotypes, not population frequencies.
+function impossible(child:Pair,candidate:Pair,fixed:Pair|undefined,dash:Dash){
+ const pair=(a:Pair)=>a.length===2?a:a.length===1?(dash==="homo"?[a[0],a[0]]:[a[0],""]):["",""];
+ const c=pair(child),f=pair(candidate),m=fixed===undefined?undefined:pair(fixed);
+ const possible=(p:Pair,a:string)=>!a||p.includes("")||p.includes(a);
+ return m?!((possible(f,c[0])&&possible(m,c[1]))||(possible(f,c[1])&&possible(m,c[0]))):c.every(Boolean)&&!c.some(a=>possible(f,a));
+}
 export function score(child:Profile,candidate:Profile,fixed:Profile|undefined,freq:Frequencies,s:Settings){
  const useExclusion=s.mutationMethod==="exclusion";
  const calibrated=calibrationActive(s);
- if(calibrated)freq=partiallyCalibratedFrequencies(freq);
+ freq=selectFrequencies(freq,s);
  const baseSettings={...s,mutation:0};
  const preliminary=markers.map(m=>{
   const a=observed(child,m), b=observed(candidate,m), c=fixed?observed(fixed,m):[];
   const p=freq[m]||{};
   const baseLR=locusLR(a,b,c,p,baseSettings);
+  const missingReference=[...a,...b,...c].some(v=>!(prob(p,v)>0));
   const conditional=Boolean(fixed&&c.length);
   const pe=locusPE(p,conditional);
-  const fixedConflict=Boolean(fixed&&a.length&&c.length&&Object.keys(p).length&&childProbability(a,p,gametes(c,p,s.dash),s.dash)===0);
-  return {marker:m,baseLR,pe,conditional,fixedConflict,shared:a.filter(v=>b.includes(v)),child:a,candidate:b,fixed:c};
+  const fixedConflict=Boolean(fixed&&impossible(a,c,undefined,s.dash));
+  const observedConflict=impossible(a,b,fixed?c:undefined,s.dash);
+  return {marker:m,baseLR,pe,conditional,fixedConflict,observedConflict,missingReference,shared:a.filter(v=>b.includes(v)),child:a,candidate:b,fixed:c};
  });
- const divergenceCount=preliminary.filter(r=>r.baseLR===0).length;
+ const divergenceCount=preliminary.filter(r=>r.observedConflict).length;
  const fixedConflicts=preliminary.filter(r=>r.fixedConflict).map(r=>r.marker);
  // The average mutation-rate / average exclusion approximation concerns an unrelated alternative.
  // Limit the exploratory substitution to two inconsistent loci; never infer a mutation from a missing allele.
@@ -176,13 +229,14 @@ export function score(child:Profile,candidate:Profile,fixed:Profile|undefined,fr
  let log10=0,used=0,zero=false;
  const rows=preliminary.map(r=>{
   const p=freq[r.marker]||{};
-  const adjusted=canAdjust&&r.baseLR===0&&r.pe>0&&s.mutation<r.pe;
+  const rate=s.mutation===0?0:(s.calibration==="external"?s.reference?.mutationRates?.[r.marker]??s.mutation:s.mutation);
+  const adjusted=canAdjust&&rate>0&&r.baseLR===0&&r.pe>0&&rate<r.pe;
   const empirical=adjusted&&calibrated?empiricalMutationLR(r.marker,r.child,r.candidate,r.fixed,Boolean(fixed)):undefined;
-  const lr=useExclusion?(adjusted?(empirical??s.mutation/r.pe):r.baseLR):locusLR(r.child,r.candidate,r.fixed,p,s);
+  const lr=divergenceCount>=3||fixedConflicts.length?r.baseLR:useExclusion?(adjusted?(empirical??rate/r.pe):r.baseLR):locusLR(r.child,r.candidate,r.fixed,p,{...s,mutation:rate});
   if(lr!==null){used++;if(lr===0)zero=true;else log10+=Math.log10(lr)}
-  return {...r,lr,adjusted,empiricalMutation:empirical!==undefined,mutationConsidered:adjusted||(!useExclusion&&s.mutation>0&&r.baseLR===0&&lr!==null&&lr>0)};
+  return {...r,lr,adjusted,empiricalMutation:empirical!==undefined,mutationConsidered:adjusted||(!useExclusion&&divergenceCount<3&&!fixedConflicts.length&&rate>0&&r.baseLR===0&&lr!==null&&lr>0)};
  });
- const log=used&&!(useExclusion&&fixedConflicts.length)?(zero?-Infinity:log10):null;
+ const log=used&&fixedConflicts.length===0&&divergenceCount<3?(zero?-Infinity:log10):null;
  const icp=log===null?null:10**log;
  const pp=icp===null?null:icp/(1+icp);
  return {rows,used,calibrated,frequenciesUsed:freq,usedTrio:rows.filter(r=>r.conditional&&r.lr!==null).length,usedDuo:rows.filter(r=>!r.conditional&&r.lr!==null).length,log10:log,icp,pp,divergenceCount,fixedConflicts,mutationLoci:rows.filter(r=>r.mutationConsidered).map(r=>r.marker)};
@@ -197,4 +251,64 @@ export function passesEvidenceTriage(x:{conflicts:number;shared:number;used:numb
  if(!refined)return true;
  if(x.used<12||x.shared+x.conflicts<Math.max(12,available-1))return false;
  return includeExcluded||x.conflicts>0||(x.icp!==null&&x.icp>1);
+}
+
+// Four mutually exclusive hypotheses, with the same frequency reference and informative loci.
+// The mutation parameter here is a random replacement sensitivity, NOT a validated STR rate.
+// A population replacement is independent of the candidate; related alternative is a separate scenario.
+export function jointScore(child:Profile,father:Profile,mother:Profile,frequency:Frequencies,s:Settings,priors=[.25,.25,.25,.25]){
+ if(sameBird(child,father)||sameBird(child,mother)||sameBird(father,mother))return null;
+ if(priors.length!==4||priors.some(x=>!Number.isFinite(x)||x<0)||Math.abs(priors.reduce((a,b)=>a+b,0)-1)>1e-9)return null;
+ const freq=selectFrequencies(frequency,s);
+ const logs=[0,0,0,0];let used=0;const conflicts:string[]=[];
+ for(const marker of markers){
+  const c=observed(child,marker),f=observed(father,marker),m=observed(mother,marker),p=freq[marker]||{};
+  if(impossible(c,f,m,s.dash))conflicts.push(marker);
+  if(!Object.keys(p).length||[c,f,m].some(a=>a.length===0||(s.dash==="unknown"&&a.length!==2)||a.some(v=>!(prob(p,v)>0))))continue;
+  const gF=gametes(f,p,s.dash),gM=gametes(m,p,s.dash);
+  const mu=s.mutation===0?0:(s.calibration==="external"?s.reference?.mutationRates?.[marker]??s.mutation:s.mutation);
+  const x=mix(gF,p,1-mu),y=mix(gM,p,1-mu);
+  const af=s.alternative==="sibling"?mix(gF,p,.5):p,am=s.alternative==="sibling"?mix(gM,p,.5):p;
+  // H11, H10, H01, H00.
+  const v=[childProbability(c,x,y,s.dash),childProbability(c,x,am,s.dash),childProbability(c,af,y,s.dash),childProbability(c,af,am,s.dash)];
+  if(v.some(n=>!Number.isFinite(n)||n<0)||v.every(n=>n===0))continue;
+  used++;v.forEach((n,i)=>logs[i]+=n===0?-Infinity:Math.log(n));
+ }
+ if(!used||conflicts.length>=3)return {used,conflicts,lr:null,posterior:null,logs};
+ const weights=logs.map((x,i)=>priors[i]>0?x+Math.log(priors[i]):-Infinity),max=Math.max(...weights);
+ const sums=weights.map(x=>Math.exp(x-max)),total=sums.reduce((a,b)=>a+b,0);
+ return {used,conflicts,lr:Number.isFinite(logs[3])?Math.exp(logs[0]-logs[3]):null,posterior:total>0?sums.map(x=>x/total):null,logs};
+}
+// Rank multiple candidates only on their COMMON informative loci, same reference,
+// alternative and mutation model. Do not normalize distinct pairwise PPs.
+export function compareCandidates(child:Profile,candidates:Profile[],fixed:Profile|undefined,freq:Frequencies,s:Settings){
+ const eligible=candidates.filter((p,i)=>!sameBird(p,child)&&!sameBird(p,fixed)&&!candidates.slice(0,i).some(q=>sameBird(p,q)));
+ const observedCommon=markers.filter(m=>observed(child,m).length&&eligible.every(p=>observed(p,m).length)&&(!fixed||observed(fixed,m).length));
+ const rs=eligible.map(p=>({p,result:score(child,p,fixed,freq,s)}));
+ const common=observedCommon.filter(m=>rs.every(r=>r.result.rows.find(x=>x.marker===m)?.lr!=null));
+ const ranked=rs.map(({p,result})=>{const rows=result.rows.filter(r=>common.includes(r.marker)&&r.lr!==null);const excluded=result.divergenceCount>=3||result.fixedConflicts.length>0;return {p,excluded,used:rows.length,log10:excluded||!rows.length?null:rows.reduce((a,r)=>a+Math.log10(r.lr!),0)}}).sort((a,b)=>(b.log10??-Infinity)-(a.log10??-Infinity));
+ const a=ranked[0],b=ranked[1];return {common,ranked,delta:a?.log10!=null&&b?.log10!=null&&Number.isFinite(a.log10)&&Number.isFinite(b.log10)?a.log10-b.log10:null};
+}
+// Reproducible synthetic assignment under HWE, known other parent. This
+// measures ranking only in the stated scenarios, not a real pedigree error rate.
+export function simulateAssignment(freq:Frequencies,iterations=2000,seed=731,options:{candidates?:number;related?:boolean;error?:number;dropout?:number}={}){
+ let state=seed>>>0;const random=()=>{state=(Math.imul(1664525,state)+1013904223)>>>0;return state/4294967296};
+ const count=Math.max(2,Math.min(20,Math.floor(options.candidates??2))),error=Math.max(0,Math.min(.1,options.error??0)),dropout=Math.max(0,Math.min(.2,options.dropout??0));
+ const draw=(p:Freq)=>{let q=random();const v=Object.entries(p);for(const [a,w] of v){q-=w;if(q<0)return a}return v[v.length-1]?.[0]||""};
+ const loci=markers.filter(m=>Object.keys(freq[m]||{}).length>=2);
+ let trueWins=0,wrongWins=0,ties=0,insufficient=0;const falseDeltas:number[]=[];
+ const settings:Settings={dash:"homo",mutation:error,alternative:"unrelated"};
+ for(let i=0;i<iterations&&loci.length;i++){
+  const logs=Array(count).fill(0) as number[];let used=0;
+  for(const m of loci){
+   const p=freq[m],gp=[draw(p),draw(p)],gm=[draw(p),draw(p)],transmit=(a:Pair)=>a[random()<.5?0:1];
+   const x=[transmit(gp),transmit(gm)],y=[draw(p),draw(p)],c=[transmit(x),transmit(y)].map(a=>error&&random()<error?draw(p):a);
+   const alternatives=Array.from({length:count-1},()=>options.related?[transmit(gp),transmit(gm)]:[draw(p),draw(p)]);
+   if(dropout&&random()<dropout)continue;used++;
+   [x,...alternatives].forEach((a,j)=>{const lr=locusLR(c,a,y,p,settings);logs[j]+=Math.log10(lr??0)});
+  }
+  if(used<Math.min(12,loci.length)){insufficient++;continue}
+  const t=logs[0],n=Math.max(...logs.slice(1));if(t>n)trueWins++;else if(n>t){wrongWins++;falseDeltas.push(n-t)}else ties++;
+ }
+ return {iterations:loci.length?iterations:0,markers:loci.length,trueWins,wrongWins,ties,insufficient,falseDeltas,candidates:count,related:Boolean(options.related),error,dropout};
 }
